@@ -1,75 +1,66 @@
 package keeper_test
 
 import (
+	"encoding/hex"
 	"fmt"
 	"time"
 
-	errorsmod "cosmossdk.io/errors"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
 
-	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
-	sdk "github.com/cosmos/cosmos-sdk/types"
-
-	abci "github.com/cometbft/cometbft/abci/types"
-
-	clienttypes "github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
-	commitmenttypes "github.com/cosmos/ibc-go/v10/modules/core/23-commitment/types"
-	host "github.com/cosmos/ibc-go/v10/modules/core/24-host"
-	"github.com/cosmos/ibc-go/v10/modules/core/exported"
-	solomachine "github.com/cosmos/ibc-go/v10/modules/light-clients/06-solomachine"
-	ibctm "github.com/cosmos/ibc-go/v10/modules/light-clients/07-tendermint"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	commitmenttypes "github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	solomachine "github.com/cosmos/ibc-go/v8/modules/light-clients/06-solomachine"
+	ibctm "github.com/cosmos/ibc-go/v8/modules/light-clients/07-tendermint"
+	localhost "github.com/cosmos/ibc-go/v8/modules/light-clients/09-localhost"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
 func (suite *KeeperTestSuite) TestCreateClient() {
 	var (
-		clientState    []byte
-		consensusState []byte
+		clientState    exported.ClientState
+		consensusState exported.ConsensusState
 	)
 
 	testCases := []struct {
-		msg        string
-		malleate   func()
-		clientType string
-		expErr     error
+		msg      string
+		malleate func()
+		expPass  bool
 	}{
 		{
 			"success: 07-tendermint client type supported",
 			func() {
-				tmClientState := ibctm.NewClientState(testChainID, ibctm.DefaultTrustLevel, trustingPeriod, ubdPeriod, maxClockDrift, testClientHeight, commitmenttypes.GetSDKSpecs(), ibctesting.UpgradePath)
-				clientState = suite.chainA.App.AppCodec().MustMarshal(tmClientState)
-				consensusState = suite.chainA.App.AppCodec().MustMarshal(suite.consensusState)
+				clientState = ibctm.NewClientState(testChainID, ibctm.DefaultTrustLevel, trustingPeriod, ubdPeriod, maxClockDrift, testClientHeight, commitmenttypes.GetSDKSpecs(), ibctesting.UpgradePath)
+				consensusState = suite.consensusState
 			},
-			exported.Tendermint,
-			nil,
+			true,
 		},
 		{
 			"failure: 07-tendermint client status is not active",
 			func() {
-				tmClientState := ibctm.NewClientState(testChainID, ibctm.DefaultTrustLevel, trustingPeriod, ubdPeriod, maxClockDrift, testClientHeight, commitmenttypes.GetSDKSpecs(), ibctesting.UpgradePath)
-				tmClientState.FrozenHeight = ibctm.FrozenHeight
-				clientState = suite.chainA.App.AppCodec().MustMarshal(tmClientState)
-				consensusState = suite.chainA.App.AppCodec().MustMarshal(suite.consensusState)
+				clientState = ibctm.NewClientState(testChainID, ibctm.DefaultTrustLevel, trustingPeriod, ubdPeriod, maxClockDrift, testClientHeight, commitmenttypes.GetSDKSpecs(), ibctesting.UpgradePath)
+				tmcs, ok := clientState.(*ibctm.ClientState)
+				suite.Require().True(ok)
+				tmcs.FrozenHeight = ibctm.FrozenHeight
+				consensusState = suite.consensusState
 			},
-			exported.Tendermint,
-			errorsmod.Wrapf(clienttypes.ErrClientNotActive, "cannot create client (07-tendermint-0) with status Frozen"),
+			false,
 		},
 		{
 			"success: 06-solomachine client type supported",
 			func() {
-				smClientState := solomachine.NewClientState(1, &solomachine.ConsensusState{PublicKey: suite.solomachine.ConsensusState().PublicKey, Diversifier: suite.solomachine.Diversifier, Timestamp: suite.solomachine.Time})
-				smConsensusState := &solomachine.ConsensusState{PublicKey: suite.solomachine.ConsensusState().PublicKey, Diversifier: suite.solomachine.Diversifier, Timestamp: suite.solomachine.Time}
-				clientState = suite.chainA.App.AppCodec().MustMarshal(smClientState)
-				consensusState = suite.chainA.App.AppCodec().MustMarshal(smConsensusState)
+				clientState = solomachine.NewClientState(0, &solomachine.ConsensusState{PublicKey: suite.solomachine.ConsensusState().PublicKey, Diversifier: suite.solomachine.Diversifier, Timestamp: suite.solomachine.Time})
+				consensusState = &solomachine.ConsensusState{PublicKey: suite.solomachine.ConsensusState().PublicKey, Diversifier: suite.solomachine.Diversifier, Timestamp: suite.solomachine.Time}
 			},
-			exported.Solomachine,
-			nil,
+			true,
 		},
 		{
 			"failure: 09-localhost client type not supported",
-			func() {},
-			exported.Localhost,
-			errorsmod.Wrapf(clienttypes.ErrInvalidClientType, "cannot create client of type: 09-localhost"),
+			func() {
+				clientState = localhost.NewClientState(clienttypes.GetSelfHeight(suite.chainA.GetContext()))
+				consensusState = nil
+			},
+			false,
 		},
 	}
 
@@ -78,15 +69,13 @@ func (suite *KeeperTestSuite) TestCreateClient() {
 
 		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
 			suite.SetupTest() // reset
-			clientState, consensusState = []byte{}, []byte{}
-
 			tc.malleate()
 
-			clientID, err := suite.chainA.GetSimApp().IBCKeeper.ClientKeeper.CreateClient(suite.chainA.GetContext(), tc.clientType, clientState, consensusState)
+			clientID, err := suite.chainA.GetSimApp().IBCKeeper.ClientKeeper.CreateClient(suite.chainA.GetContext(), clientState, consensusState)
 
 			// assert correct behaviour based on expected error
 			clientState, found := suite.chainA.GetSimApp().IBCKeeper.ClientKeeper.GetClientState(suite.chainA.GetContext(), clientID)
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err)
 				suite.Require().NotEmpty(clientID)
 				suite.Require().True(found)
@@ -96,7 +85,6 @@ func (suite *KeeperTestSuite) TestCreateClient() {
 				suite.Require().Empty(clientID)
 				suite.Require().False(found)
 				suite.Require().Empty(clientState)
-				suite.Require().ErrorIs(err, tc.expErr)
 			}
 		})
 	}
@@ -110,7 +98,7 @@ func (suite *KeeperTestSuite) TestUpdateClientTendermint() {
 
 	// Must create header creation functions since suite.header gets recreated on each test case
 	createFutureUpdateFn := func(trustedHeight clienttypes.Height) *ibctm.Header {
-		header, err := path.EndpointB.Chain.IBCClientHeader(path.EndpointB.Chain.LatestCommittedHeader, trustedHeight)
+		header, err := suite.chainA.ConstructUpdateTMClientHeaderWithTrustedHeight(path.EndpointB.Chain, path.EndpointA.ClientID, trustedHeight)
 		suite.Require().NoError(err)
 		return header
 	}
@@ -125,23 +113,25 @@ func (suite *KeeperTestSuite) TestUpdateClientTendermint() {
 	cases := []struct {
 		name      string
 		malleate  func()
-		expErr    error
+		expPass   bool
 		expFreeze bool
 	}{
 		{"valid update", func() {
-			trustedHeight := path.EndpointA.GetClientLatestHeight()
+			clientState := path.EndpointA.GetClientState().(*ibctm.ClientState)
+			trustHeight := clientState.GetLatestHeight().(clienttypes.Height)
 
 			// store intermediate consensus state to check that trustedHeight does not need to be highest consensus state before header height
 			err := path.EndpointA.UpdateClient()
 			suite.Require().NoError(err)
 
-			updateHeader = createFutureUpdateFn(trustedHeight.(clienttypes.Height))
-		}, nil, false},
+			updateHeader = createFutureUpdateFn(trustHeight)
+		}, true, false},
 		{"valid past update", func() {
-			trustedHeight := path.EndpointA.GetClientLatestHeight()
+			clientState := path.EndpointA.GetClientState()
+			trustedHeight := clientState.GetLatestHeight().(clienttypes.Height)
 
-			currHeight := suite.chainB.ProposedHeader.Height
-			fillHeight := clienttypes.NewHeight(trustedHeight.GetRevisionNumber(), uint64(currHeight))
+			currHeight := suite.chainB.CurrentHeader.Height
+			fillHeight := clienttypes.NewHeight(clientState.GetLatestHeight().GetRevisionNumber(), uint64(currHeight))
 
 			// commit a couple blocks to allow client to fill in gaps
 			suite.coordinator.CommitBlock(suite.chainB) // this height is not filled in yet
@@ -156,8 +146,8 @@ func (suite *KeeperTestSuite) TestUpdateClientTendermint() {
 
 			// updateHeader will fill in consensus state between prevConsState and suite.consState
 			// clientState should not be updated
-			updateHeader = createPastUpdateFn(fillHeight, trustedHeight.(clienttypes.Height))
-		}, nil, false},
+			updateHeader = createPastUpdateFn(fillHeight, trustedHeight)
+		}, true, false},
 		{"valid duplicate update", func() {
 			height1 := clienttypes.NewHeight(1, 1)
 
@@ -187,7 +177,7 @@ func (suite *KeeperTestSuite) TestUpdateClientTendermint() {
 			updateHeader = createPastUpdateFn(height3, height1)
 			// set updateHeader's consensus state in store to create duplicate UpdateClient scenario
 			path.EndpointA.SetConsensusState(updateHeader.ConsensusState(), updateHeader.GetHeight())
-		}, nil, false},
+		}, true, false},
 		{"misbehaviour detection: conflicting header", func() {
 			clientID := path.EndpointA.ClientID
 
@@ -200,7 +190,7 @@ func (suite *KeeperTestSuite) TestUpdateClientTendermint() {
 			suite.chainA.App.GetIBCKeeper().ClientKeeper.SetClientConsensusState(suite.chainA.GetContext(), clientID, height1, prevConsState)
 
 			height5 := clienttypes.NewHeight(1, 5)
-			// store next consensus state to check that trustedHeight does not need to be highest consensus state before header height
+			// store next consensus state to check that trustedHeight does not need to be hightest consensus state before header height
 			nextConsState := &ibctm.ConsensusState{
 				Timestamp:          suite.past.Add(time.Minute),
 				NextValidatorsHash: suite.chainB.Vals.Hash(),
@@ -215,17 +205,15 @@ func (suite *KeeperTestSuite) TestUpdateClientTendermint() {
 			conflictConsState := updateHeader.ConsensusState()
 			conflictConsState.Root = commitmenttypes.NewMerkleRoot([]byte("conflicting apphash"))
 			suite.chainA.App.GetIBCKeeper().ClientKeeper.SetClientConsensusState(suite.chainA.GetContext(), clientID, updateHeader.GetHeight(), conflictConsState)
-		}, nil, true},
+		}, true, true},
 		{"misbehaviour detection: monotonic time violation", func() {
-			clientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-			suite.Require().True(ok)
+			clientState := path.EndpointA.GetClientState().(*ibctm.ClientState)
 			clientID := path.EndpointA.ClientID
-			trustedHeight := clientState.LatestHeight
+			trustedHeight := clientState.GetLatestHeight().(clienttypes.Height)
 
 			// store intermediate consensus state at a time greater than updateHeader time
 			// this will break time monotonicity
-			incrementedClientHeight, ok := clientState.LatestHeight.Increment().(clienttypes.Height)
-			suite.Require().True(ok)
+			incrementedClientHeight := clientState.GetLatestHeight().Increment().(clienttypes.Height)
 			intermediateConsState := &ibctm.ConsensusState{
 				Timestamp:          suite.coordinator.CurrentTime.Add(2 * time.Hour),
 				NextValidatorsHash: suite.chainB.Vals.Hash(),
@@ -239,38 +227,31 @@ func (suite *KeeperTestSuite) TestUpdateClientTendermint() {
 			suite.chainA.App.GetIBCKeeper().ClientKeeper.SetClientState(suite.chainA.GetContext(), clientID, clientState)
 
 			updateHeader = createFutureUpdateFn(trustedHeight)
-		}, nil, true},
+		}, true, true},
 		{"client state not found", func() {
-			clientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-			suite.Require().True(ok)
-			updateHeader = createFutureUpdateFn(clientState.LatestHeight)
+			updateHeader = createFutureUpdateFn(path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height))
 
 			path.EndpointA.ClientID = ibctesting.InvalidID
-		}, errorsmod.Wrapf(host.ErrInvalidID, "invalid client identifier IDisInvalid is not in format: `{client-type}-{N}`"), false},
+		}, false, false},
 		{"consensus state not found", func() {
 			clientState := path.EndpointA.GetClientState()
 			tmClient, ok := clientState.(*ibctm.ClientState)
 			suite.Require().True(ok)
-			tmClient.LatestHeight, ok = tmClient.LatestHeight.Increment().(clienttypes.Height)
-			suite.Require().True(ok)
+			tmClient.LatestHeight = tmClient.LatestHeight.Increment().(clienttypes.Height)
 
 			suite.chainA.App.GetIBCKeeper().ClientKeeper.SetClientState(suite.chainA.GetContext(), path.EndpointA.ClientID, clientState)
-			updateHeader = createFutureUpdateFn(tmClient.LatestHeight)
-		}, errorsmod.Wrapf(clienttypes.ErrClientNotActive, "cannot update client (07-tendermint-0) with status Expired"), false},
+			updateHeader = createFutureUpdateFn(clientState.GetLatestHeight().(clienttypes.Height))
+		}, false, false},
 		{"client is not active", func() {
-			clientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-			suite.Require().True(ok)
+			clientState := path.EndpointA.GetClientState().(*ibctm.ClientState)
 			clientState.FrozenHeight = clienttypes.NewHeight(1, 1)
 			suite.chainA.App.GetIBCKeeper().ClientKeeper.SetClientState(suite.chainA.GetContext(), path.EndpointA.ClientID, clientState)
-			updateHeader = createFutureUpdateFn(clientState.LatestHeight)
-		}, errorsmod.Wrapf(clienttypes.ErrClientNotActive, "cannot update client (07-tendermint-0) with status Frozen"), false},
+			updateHeader = createFutureUpdateFn(clientState.GetLatestHeight().(clienttypes.Height))
+		}, false, false},
 		{"invalid header", func() {
-			clientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-			suite.Require().True(ok)
-			updateHeader = createFutureUpdateFn(clientState.LatestHeight)
-			updateHeader.TrustedHeight, ok = updateHeader.TrustedHeight.Increment().(clienttypes.Height)
-			suite.Require().True(ok)
-		}, errorsmod.Wrapf(clienttypes.ErrConsensusStateNotFound, "could not get trusted consensus state from clientStore for Header at TrustedHeight: 1-3"), false},
+			updateHeader = createFutureUpdateFn(path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height))
+			updateHeader.TrustedHeight = updateHeader.TrustedHeight.Increment().(clienttypes.Height)
+		}, false, false},
 	}
 
 	for _, tc := range cases {
@@ -278,27 +259,24 @@ func (suite *KeeperTestSuite) TestUpdateClientTendermint() {
 		suite.Run(fmt.Sprintf("Case %s", tc.name), func() {
 			suite.SetupTest()
 			path = ibctesting.NewPath(suite.chainA, suite.chainB)
-			path.SetupClients()
+			suite.coordinator.SetupClients(path)
 
 			tc.malleate()
 
-			var clientState *ibctm.ClientState
-			var ok bool
-			if tc.expErr == nil {
-				clientState, ok = path.EndpointA.GetClientState().(*ibctm.ClientState)
-				suite.Require().True(ok)
+			var clientState exported.ClientState
+			if tc.expPass {
+				clientState = path.EndpointA.GetClientState()
 			}
 
 			err := suite.chainA.App.GetIBCKeeper().ClientKeeper.UpdateClient(suite.chainA.GetContext(), path.EndpointA.ClientID, updateHeader)
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err, err)
 
-				newClientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-				suite.Require().True(ok)
+				newClientState := path.EndpointA.GetClientState()
 
 				if tc.expFreeze {
-					suite.Require().True(!newClientState.FrozenHeight.IsZero(), "client did not freeze after conflicting header was submitted to UpdateClient")
+					suite.Require().True(!newClientState.(*ibctm.ClientState).FrozenHeight.IsZero(), "client did not freeze after conflicting header was submitted to UpdateClient")
 				} else {
 					expConsensusState := &ibctm.ConsensusState{
 						Timestamp:          updateHeader.GetTime(),
@@ -310,12 +288,12 @@ func (suite *KeeperTestSuite) TestUpdateClientTendermint() {
 					suite.Require().True(found)
 
 					// Determine if clientState should be updated or not
-					if updateHeader.GetHeight().GT(clientState.LatestHeight) {
+					if updateHeader.GetHeight().GT(clientState.GetLatestHeight()) {
 						// Header Height is greater than clientState latest Height, clientState should be updated with header.GetHeight()
-						suite.Require().Equal(updateHeader.GetHeight(), newClientState.LatestHeight, "clientstate height did not update")
+						suite.Require().Equal(updateHeader.GetHeight(), newClientState.GetLatestHeight(), "clientstate height did not update")
 					} else {
 						// Update will add past consensus state, clientState should not be updated at all
-						suite.Require().Equal(clientState.LatestHeight, newClientState.LatestHeight, "client state height updated for past header")
+						suite.Require().Equal(clientState.GetLatestHeight(), newClientState.GetLatestHeight(), "client state height updated for past header")
 					}
 
 					suite.Require().NoError(err)
@@ -323,7 +301,6 @@ func (suite *KeeperTestSuite) TestUpdateClientTendermint() {
 				}
 			} else {
 				suite.Require().Error(err)
-				suite.Require().ErrorIs(err, tc.expErr)
 			}
 		})
 	}
@@ -331,29 +308,29 @@ func (suite *KeeperTestSuite) TestUpdateClientTendermint() {
 
 func (suite *KeeperTestSuite) TestUpgradeClient() {
 	var (
-		path                                             *ibctesting.Path
-		upgradedClient                                   *ibctm.ClientState
-		upgradedConsState                                exported.ConsensusState
-		upgradeHeight                                    exported.Height
-		upgradedClientAny, upgradedConsStateAny          *codectypes.Any
-		upgradedClientProof, upgradedConsensusStateProof []byte
+		path                                        *ibctesting.Path
+		upgradedClient                              exported.ClientState
+		upgradedConsState                           exported.ConsensusState
+		lastHeight                                  exported.Height
+		proofUpgradedClient, proofUpgradedConsState []byte
+		upgradedClientBz, upgradedConsStateBz       []byte
 	)
 
 	testCases := []struct {
-		name   string
-		setup  func()
-		expErr error
+		name    string
+		setup   func()
+		expPass bool
 	}{
 		{
 			name: "successful upgrade",
 			setup: func() {
-				// upgrade Height is at next block
-				upgradeHeight = clienttypes.NewHeight(1, uint64(suite.chainB.GetContext().BlockHeight()+1))
+				// last Height is at next block
+				lastHeight = clienttypes.NewHeight(1, uint64(suite.chainB.GetContext().BlockHeight()+1))
 
 				// zero custom fields and store in upgrade store
-				err := suite.chainB.GetSimApp().UpgradeKeeper.SetUpgradedClient(suite.chainB.GetContext(), int64(upgradeHeight.GetRevisionHeight()), suite.chainB.Codec.MustMarshal(upgradedClientAny))
+				err := suite.chainB.GetSimApp().UpgradeKeeper.SetUpgradedClient(suite.chainB.GetContext(), int64(lastHeight.GetRevisionHeight()), upgradedClientBz)
 				suite.Require().NoError(err)
-				err = suite.chainB.GetSimApp().UpgradeKeeper.SetUpgradedConsensusState(suite.chainB.GetContext(), int64(upgradeHeight.GetRevisionHeight()), suite.chainB.Codec.MustMarshal(upgradedConsStateAny))
+				err = suite.chainB.GetSimApp().UpgradeKeeper.SetUpgradedConsensusState(suite.chainB.GetContext(), int64(lastHeight.GetRevisionHeight()), upgradedConsStateBz)
 				suite.Require().NoError(err)
 
 				// commit upgrade store changes and update clients
@@ -363,24 +340,22 @@ func (suite *KeeperTestSuite) TestUpgradeClient() {
 
 				cs, found := suite.chainA.App.GetIBCKeeper().ClientKeeper.GetClientState(suite.chainA.GetContext(), path.EndpointA.ClientID)
 				suite.Require().True(found)
-				tmCs, ok := cs.(*ibctm.ClientState)
-				suite.Require().True(ok)
 
-				upgradedClientProof, _ = suite.chainB.QueryUpgradeProof(upgradetypes.UpgradedClientKey(int64(upgradeHeight.GetRevisionHeight())), tmCs.LatestHeight.GetRevisionHeight())
-				upgradedConsensusStateProof, _ = suite.chainB.QueryUpgradeProof(upgradetypes.UpgradedConsStateKey(int64(upgradeHeight.GetRevisionHeight())), tmCs.LatestHeight.GetRevisionHeight())
+				proofUpgradedClient, _ = suite.chainB.QueryUpgradeProof(upgradetypes.UpgradedClientKey(int64(lastHeight.GetRevisionHeight())), cs.GetLatestHeight().GetRevisionHeight())
+				proofUpgradedConsState, _ = suite.chainB.QueryUpgradeProof(upgradetypes.UpgradedConsStateKey(int64(lastHeight.GetRevisionHeight())), cs.GetLatestHeight().GetRevisionHeight())
 			},
-			expErr: nil,
+			expPass: true,
 		},
 		{
 			name: "client state not found",
 			setup: func() {
-				// upgrade height is at next block
-				upgradeHeight = clienttypes.NewHeight(1, uint64(suite.chainB.GetContext().BlockHeight()+1))
+				// last Height is at next block
+				lastHeight = clienttypes.NewHeight(1, uint64(suite.chainB.GetContext().BlockHeight()+1))
 
 				// zero custom fields and store in upgrade store
-				err := suite.chainB.GetSimApp().UpgradeKeeper.SetUpgradedClient(suite.chainB.GetContext(), int64(upgradeHeight.GetRevisionHeight()), suite.chainB.Codec.MustMarshal(upgradedClientAny))
+				err := suite.chainB.GetSimApp().UpgradeKeeper.SetUpgradedClient(suite.chainB.GetContext(), int64(lastHeight.GetRevisionHeight()), upgradedClientBz)
 				suite.Require().NoError(err)
-				err = suite.chainB.GetSimApp().UpgradeKeeper.SetUpgradedConsensusState(suite.chainB.GetContext(), int64(upgradeHeight.GetRevisionHeight()), suite.chainB.Codec.MustMarshal(upgradedConsStateAny))
+				err = suite.chainB.GetSimApp().UpgradeKeeper.SetUpgradedConsensusState(suite.chainB.GetContext(), int64(lastHeight.GetRevisionHeight()), upgradedConsStateBz)
 				suite.Require().NoError(err)
 
 				// commit upgrade store changes and update clients
@@ -391,42 +366,39 @@ func (suite *KeeperTestSuite) TestUpgradeClient() {
 
 				cs, found := suite.chainA.App.GetIBCKeeper().ClientKeeper.GetClientState(suite.chainA.GetContext(), path.EndpointA.ClientID)
 				suite.Require().True(found)
-				tmCs, ok := cs.(*ibctm.ClientState)
-				suite.Require().True(ok)
 
-				upgradedClientProof, _ = suite.chainB.QueryUpgradeProof(upgradetypes.UpgradedClientKey(int64(upgradeHeight.GetRevisionHeight())), tmCs.LatestHeight.GetRevisionHeight())
-				upgradedConsensusStateProof, _ = suite.chainB.QueryUpgradeProof(upgradetypes.UpgradedConsStateKey(int64(upgradeHeight.GetRevisionHeight())), tmCs.LatestHeight.GetRevisionHeight())
+				proofUpgradedClient, _ = suite.chainB.QueryUpgradeProof(upgradetypes.UpgradedClientKey(int64(lastHeight.GetRevisionHeight())), cs.GetLatestHeight().GetRevisionHeight())
+				proofUpgradedConsState, _ = suite.chainB.QueryUpgradeProof(upgradetypes.UpgradedConsStateKey(int64(lastHeight.GetRevisionHeight())), cs.GetLatestHeight().GetRevisionHeight())
 
 				path.EndpointA.ClientID = "wrongclientid"
 			},
-			expErr: errorsmod.Wrap(host.ErrInvalidID, "unable to parse client identifier wrongclientid: invalid client identifier wrongclientid is not in format: `{client-type}-{N}"),
+			expPass: false,
 		},
 		{
 			name: "client state is not active",
 			setup: func() {
 				// client is frozen
 
-				// upgrade height is at next block
-				upgradeHeight = clienttypes.NewHeight(1, uint64(suite.chainB.GetContext().BlockHeight()+1))
+				// last Height is at next block
+				lastHeight = clienttypes.NewHeight(1, uint64(suite.chainB.GetContext().BlockHeight()+1))
 
 				// zero custom fields and store in upgrade store
-				err := suite.chainB.GetSimApp().UpgradeKeeper.SetUpgradedClient(suite.chainB.GetContext(), int64(upgradeHeight.GetRevisionHeight()), suite.chainB.Codec.MustMarshal(upgradedClientAny))
+				err := suite.chainB.GetSimApp().UpgradeKeeper.SetUpgradedClient(suite.chainB.GetContext(), int64(lastHeight.GetRevisionHeight()), upgradedClientBz)
 				suite.Require().NoError(err)
-				err = suite.chainB.GetSimApp().UpgradeKeeper.SetUpgradedConsensusState(suite.chainB.GetContext(), int64(upgradeHeight.GetRevisionHeight()), suite.chainB.Codec.MustMarshal(upgradedConsStateAny))
+				err = suite.chainB.GetSimApp().UpgradeKeeper.SetUpgradedConsensusState(suite.chainB.GetContext(), int64(lastHeight.GetRevisionHeight()), upgradedConsStateBz)
 				suite.Require().NoError(err)
 
 				// commit upgrade store changes and update clients
+
 				suite.coordinator.CommitBlock(suite.chainB)
 				err = path.EndpointA.UpdateClient()
 				suite.Require().NoError(err)
 
 				cs, found := suite.chainA.App.GetIBCKeeper().ClientKeeper.GetClientState(suite.chainA.GetContext(), path.EndpointA.ClientID)
 				suite.Require().True(found)
-				tmCs, ok := cs.(*ibctm.ClientState)
-				suite.Require().True(ok)
 
-				upgradedClientProof, _ = suite.chainB.QueryUpgradeProof(upgradetypes.UpgradedClientKey(int64(upgradeHeight.GetRevisionHeight())), tmCs.LatestHeight.GetRevisionHeight())
-				upgradedConsensusStateProof, _ = suite.chainB.QueryUpgradeProof(upgradetypes.UpgradedConsStateKey(int64(upgradeHeight.GetRevisionHeight())), tmCs.LatestHeight.GetRevisionHeight())
+				proofUpgradedClient, _ = suite.chainB.QueryUpgradeProof(upgradetypes.UpgradedClientKey(int64(lastHeight.GetRevisionHeight())), cs.GetLatestHeight().GetRevisionHeight())
+				proofUpgradedConsState, _ = suite.chainB.QueryUpgradeProof(upgradetypes.UpgradedConsStateKey(int64(lastHeight.GetRevisionHeight())), cs.GetLatestHeight().GetRevisionHeight())
 
 				// set frozen client in store
 				tmClient, ok := cs.(*ibctm.ClientState)
@@ -434,24 +406,24 @@ func (suite *KeeperTestSuite) TestUpgradeClient() {
 				tmClient.FrozenHeight = clienttypes.NewHeight(1, 1)
 				suite.chainA.App.GetIBCKeeper().ClientKeeper.SetClientState(suite.chainA.GetContext(), path.EndpointA.ClientID, tmClient)
 			},
-			expErr: errorsmod.Wrap(clienttypes.ErrClientNotActive, "cannot upgrade client (07-tendermint-2) with status Frozen"),
+			expPass: false,
 		},
 		{
-			name: "light client module VerifyUpgradeAndUpdateState fails",
+			name: "tendermint client VerifyUpgrade fails",
 			setup: func() {
-				// upgrade height is at next block
-				upgradeHeight = clienttypes.NewHeight(1, uint64(suite.chainB.GetContext().BlockHeight()+1))
+				// last Height is at next block
+				lastHeight = clienttypes.NewHeight(1, uint64(suite.chainB.GetContext().BlockHeight()+1))
 
 				// zero custom fields and store in upgrade store
-				err := suite.chainB.GetSimApp().UpgradeKeeper.SetUpgradedClient(suite.chainB.GetContext(), int64(upgradeHeight.GetRevisionHeight()), suite.chainB.Codec.MustMarshal(upgradedClientAny))
+				err := suite.chainB.GetSimApp().UpgradeKeeper.SetUpgradedClient(suite.chainB.GetContext(), int64(lastHeight.GetRevisionHeight()), upgradedClientBz)
 				suite.Require().NoError(err)
-				err = suite.chainB.GetSimApp().UpgradeKeeper.SetUpgradedConsensusState(suite.chainB.GetContext(), int64(upgradeHeight.GetRevisionHeight()), suite.chainB.Codec.MustMarshal(upgradedConsStateAny))
+				err = suite.chainB.GetSimApp().UpgradeKeeper.SetUpgradedConsensusState(suite.chainB.GetContext(), int64(lastHeight.GetRevisionHeight()), upgradedConsStateBz)
 				suite.Require().NoError(err)
 
 				// change upgradedClient client-specified parameters
-				upgradedClient.ChainId = "wrongchainID"
-				upgradedClientAny, err = codectypes.NewAnyWithValue(upgradedClient)
-				suite.Require().NoError(err)
+				tmClient := upgradedClient.(*ibctm.ClientState)
+				tmClient.ChainId = "wrongchainID"
+				upgradedClient = tmClient
 
 				suite.coordinator.CommitBlock(suite.chainB)
 				err = path.EndpointA.UpdateClient()
@@ -459,62 +431,53 @@ func (suite *KeeperTestSuite) TestUpgradeClient() {
 
 				cs, found := suite.chainA.App.GetIBCKeeper().ClientKeeper.GetClientState(suite.chainA.GetContext(), path.EndpointA.ClientID)
 				suite.Require().True(found)
-				tmCs, ok := cs.(*ibctm.ClientState)
-				suite.Require().True(ok)
 
-				upgradedClientProof, _ = suite.chainB.QueryUpgradeProof(upgradetypes.UpgradedClientKey(int64(upgradeHeight.GetRevisionHeight())), tmCs.LatestHeight.GetRevisionHeight())
-				upgradedConsensusStateProof, _ = suite.chainB.QueryUpgradeProof(upgradetypes.UpgradedConsStateKey(int64(upgradeHeight.GetRevisionHeight())), tmCs.LatestHeight.GetRevisionHeight())
+				proofUpgradedClient, _ = suite.chainB.QueryUpgradeProof(upgradetypes.UpgradedClientKey(int64(lastHeight.GetRevisionHeight())), cs.GetLatestHeight().GetRevisionHeight())
+				proofUpgradedConsState, _ = suite.chainB.QueryUpgradeProof(upgradetypes.UpgradedConsStateKey(int64(lastHeight.GetRevisionHeight())), cs.GetLatestHeight().GetRevisionHeight())
 			},
-			expErr: errorsmod.Wrap(commitmenttypes.ErrInvalidProof, "failed to verify membership proof at index 0: provided value doesn't match proof"),
+			expPass: false,
 		},
 	}
 
 	for _, tc := range testCases {
 		tc := tc
-		suite.Run(tc.name, func() {
-			path = ibctesting.NewPath(suite.chainA, suite.chainB)
-			path.SetupClients()
+		path = ibctesting.NewPath(suite.chainA, suite.chainB)
+		suite.coordinator.SetupClients(path)
 
-			clientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-			suite.Require().True(ok)
-			revisionNumber := clienttypes.ParseChainID(clientState.ChainId)
+		clientState := path.EndpointA.GetClientState().(*ibctm.ClientState)
+		revisionNumber := clienttypes.ParseChainID(clientState.ChainId)
 
-			newChainID, err := clienttypes.SetRevisionNumber(clientState.ChainId, revisionNumber+1)
-			suite.Require().NoError(err)
+		newChainID, err := clienttypes.SetRevisionNumber(clientState.ChainId, revisionNumber+1)
+		suite.Require().NoError(err)
 
-			upgradedClient = ibctm.NewClientState(newChainID, ibctm.DefaultTrustLevel, trustingPeriod, ubdPeriod+trustingPeriod, maxClockDrift, clienttypes.NewHeight(revisionNumber+1, clientState.LatestHeight.GetRevisionHeight()+1), commitmenttypes.GetSDKSpecs(), ibctesting.UpgradePath)
-			upgradedClient = upgradedClient.ZeroCustomFields()
+		upgradedClient = ibctm.NewClientState(newChainID, ibctm.DefaultTrustLevel, trustingPeriod, ubdPeriod+trustingPeriod, maxClockDrift, clienttypes.NewHeight(revisionNumber+1, clientState.GetLatestHeight().GetRevisionHeight()+1), commitmenttypes.GetSDKSpecs(), ibctesting.UpgradePath)
+		upgradedClient = upgradedClient.ZeroCustomFields()
+		upgradedClientBz, err = clienttypes.MarshalClientState(suite.chainA.App.AppCodec(), upgradedClient)
+		suite.Require().NoError(err)
 
-			upgradedClientAny, err = codectypes.NewAnyWithValue(upgradedClient)
-			suite.Require().NoError(err)
+		upgradedConsState = &ibctm.ConsensusState{
+			NextValidatorsHash: []byte("nextValsHash"),
+		}
+		upgradedConsStateBz, err = clienttypes.MarshalConsensusState(suite.chainA.App.AppCodec(), upgradedConsState)
+		suite.Require().NoError(err)
 
-			upgradedConsState = &ibctm.ConsensusState{NextValidatorsHash: []byte("nextValsHash")}
+		tc.setup()
 
-			upgradedConsStateAny, err = codectypes.NewAnyWithValue(upgradedConsState)
-			suite.Require().NoError(err)
+		err = suite.chainA.App.GetIBCKeeper().ClientKeeper.UpgradeClient(suite.chainA.GetContext(), path.EndpointA.ClientID, upgradedClient, upgradedConsState, proofUpgradedClient, proofUpgradedConsState)
 
-			tc.setup()
-
-			err = suite.chainA.App.GetIBCKeeper().ClientKeeper.UpgradeClient(suite.chainA.GetContext(), path.EndpointA.ClientID, upgradedClientAny.Value, upgradedConsStateAny.Value, upgradedClientProof, upgradedConsensusStateProof)
-
-			if tc.expErr == nil {
-				suite.Require().NoError(err, "verify upgrade failed on valid case: %s", tc.name)
-			} else {
-				suite.Require().Error(err, "verify upgrade passed on invalid case: %s", tc.name)
-				suite.Require().ErrorIs(err, tc.expErr)
-			}
-		})
+		if tc.expPass {
+			suite.Require().NoError(err, "verify upgrade failed on valid case: %s", tc.name)
+		} else {
+			suite.Require().Error(err, "verify upgrade passed on invalid case: %s", tc.name)
+		}
 	}
 }
 
 func (suite *KeeperTestSuite) TestUpdateClientEventEmission() {
 	path := ibctesting.NewPath(suite.chainA, suite.chainB)
-	path.SetupClients()
+	suite.coordinator.SetupClients(path)
 
-	tmClientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-	suite.Require().True(ok)
-	trustedHeight := tmClientState.LatestHeight
-	header, err := path.EndpointA.Counterparty.Chain.IBCClientHeader(path.EndpointA.Counterparty.Chain.LatestCommittedHeader, trustedHeight)
+	header, err := suite.chainA.ConstructUpdateTMClientHeader(suite.chainB, path.EndpointA.ClientID)
 	suite.Require().NoError(err)
 
 	msg, err := clienttypes.NewMsgUpdateClient(
@@ -524,16 +487,26 @@ func (suite *KeeperTestSuite) TestUpdateClientEventEmission() {
 	suite.Require().NoError(err)
 
 	result, err := suite.chainA.SendMsgs(msg)
-
-	// check that update client event was emitted
 	suite.Require().NoError(err)
-	var event abci.Event
-	for _, e := range result.Events {
-		if e.Type == clienttypes.EventTypeUpdateClient {
-			event = e
+	// first event type is "message", followed by 3 "tx" events in ante
+	updateEvent := result.Events[4]
+	suite.Require().Equal(clienttypes.EventTypeUpdateClient, updateEvent.Type)
+
+	// use a boolean to ensure the update event contains the header
+	contains := false
+	for _, attr := range updateEvent.Attributes {
+		if attr.Key == clienttypes.AttributeKeyHeader {
+			contains = true
+
+			bz, err := hex.DecodeString(attr.Value)
+			suite.Require().NoError(err)
+
+			emittedHeader, err := clienttypes.UnmarshalClientMessage(suite.chainA.App.AppCodec(), bz)
+			suite.Require().NoError(err)
+			suite.Require().Equal(header, emittedHeader)
 		}
 	}
-	suite.Require().NotNil(event)
+	suite.Require().True(contains)
 }
 
 func (suite *KeeperTestSuite) TestRecoverClient() {
@@ -559,9 +532,9 @@ func (suite *KeeperTestSuite) TestRecoverClient() {
 				suite.Require().True(ok)
 				consState, found := suite.chainA.App.GetIBCKeeper().ClientKeeper.GetClientConsensusState(suite.chainA.GetContext(), substitute, tmClientState.LatestHeight)
 				suite.Require().True(found)
-				newRevisionNumber := tmClientState.LatestHeight.GetRevisionNumber() + 1
+				newRevisionNumber := tmClientState.GetLatestHeight().GetRevisionNumber() + 1
 
-				tmClientState.LatestHeight = clienttypes.NewHeight(newRevisionNumber, tmClientState.LatestHeight.GetRevisionHeight())
+				tmClientState.LatestHeight = clienttypes.NewHeight(newRevisionNumber, tmClientState.GetLatestHeight().GetRevisionHeight())
 
 				suite.chainA.App.GetIBCKeeper().ClientKeeper.SetClientConsensusState(suite.chainA.GetContext(), substitute, tmClientState.LatestHeight, consState)
 				clientStore := suite.chainA.App.GetIBCKeeper().ClientKeeper.ClientStore(suite.chainA.GetContext(), substitute)
@@ -576,7 +549,7 @@ func (suite *KeeperTestSuite) TestRecoverClient() {
 			func() {
 				subject = ibctesting.InvalidID
 			},
-			clienttypes.ErrRouteNotFound,
+			clienttypes.ErrClientNotFound,
 		},
 		{
 			"subject is Active",
@@ -594,14 +567,14 @@ func (suite *KeeperTestSuite) TestRecoverClient() {
 			func() {
 				substitute = ibctesting.InvalidID
 			},
-			clienttypes.ErrClientNotActive,
+			clienttypes.ErrClientNotFound,
 		},
 		{
 			"subject and substitute have equal latest height",
 			func() {
 				tmClientState, ok := subjectClientState.(*ibctm.ClientState)
 				suite.Require().True(ok)
-				tmClientState.LatestHeight = substituteClientState.(*ibctm.ClientState).LatestHeight
+				tmClientState.LatestHeight = substituteClientState.GetLatestHeight().(clienttypes.Height)
 				suite.chainA.App.GetIBCKeeper().ClientKeeper.SetClientState(suite.chainA.GetContext(), subject, tmClientState)
 			},
 			clienttypes.ErrInvalidHeight,
@@ -611,8 +584,7 @@ func (suite *KeeperTestSuite) TestRecoverClient() {
 			func() {
 				tmClientState, ok := subjectClientState.(*ibctm.ClientState)
 				suite.Require().True(ok)
-				tmClientState.LatestHeight, ok = substituteClientState.(*ibctm.ClientState).LatestHeight.Increment().(clienttypes.Height)
-				suite.Require().True(ok)
+				tmClientState.LatestHeight = substituteClientState.GetLatestHeight().Increment().(clienttypes.Height)
 				suite.chainA.App.GetIBCKeeper().ClientKeeper.SetClientState(suite.chainA.GetContext(), subject, tmClientState)
 			},
 			clienttypes.ErrInvalidHeight,
@@ -628,7 +600,7 @@ func (suite *KeeperTestSuite) TestRecoverClient() {
 			clienttypes.ErrClientNotActive,
 		},
 		{
-			"light client module RecoverClient fails, substitute client trust level doesn't match subject client trust level",
+			"CheckSubstituteAndUpdateState fails, substitute client trust level doesn't match subject client trust level",
 			func() {
 				tmClientState, ok := substituteClientState.(*ibctm.ClientState)
 				suite.Require().True(ok)
@@ -646,12 +618,12 @@ func (suite *KeeperTestSuite) TestRecoverClient() {
 			suite.SetupTest() // reset
 
 			subjectPath := ibctesting.NewPath(suite.chainA, suite.chainB)
-			subjectPath.SetupClients()
+			suite.coordinator.SetupClients(subjectPath)
 			subject = subjectPath.EndpointA.ClientID
 			subjectClientState = suite.chainA.GetClientState(subject)
 
 			substitutePath := ibctesting.NewPath(suite.chainA, suite.chainB)
-			substitutePath.SetupClients()
+			suite.coordinator.SetupClients(substitutePath)
 			substitute = substitutePath.EndpointA.ClientID
 
 			// update substitute twice
@@ -668,28 +640,16 @@ func (suite *KeeperTestSuite) TestRecoverClient() {
 
 			tc.malleate()
 
-			ctx := suite.chainA.GetContext()
-			err = suite.chainA.App.GetIBCKeeper().ClientKeeper.RecoverClient(ctx, subject, substitute)
+			err = suite.chainA.App.GetIBCKeeper().ClientKeeper.RecoverClient(suite.chainA.GetContext(), subject, substitute)
 
-			if tc.expErr == nil {
+			expPass := tc.expErr == nil
+			if expPass {
 				suite.Require().NoError(err)
-
-				expectedEvents := sdk.Events{
-					sdk.NewEvent(
-						clienttypes.EventTypeRecoverClient,
-						sdk.NewAttribute(clienttypes.AttributeKeySubjectClientID, subjectPath.EndpointA.ClientID),
-						sdk.NewAttribute(clienttypes.AttributeKeyClientType, subjectPath.EndpointA.GetClientState().ClientType()),
-					),
-				}.ToABCIEvents()
-
-				expectedEvents = sdk.MarkEventsToIndex(expectedEvents, map[string]struct{}{})
-				ibctesting.AssertEvents(&suite.Suite, expectedEvents, ctx.EventManager().Events().ToABCIEvents())
 
 				// Assert that client status is now Active
-				lightClientModule, err := suite.chainA.App.GetIBCKeeper().ClientKeeper.Route(suite.chainA.GetContext(), subjectPath.EndpointA.ClientID)
-				suite.Require().NoError(err)
-				suite.Require().Equal(lightClientModule.Status(suite.chainA.GetContext(), subjectPath.EndpointA.ClientID), exported.Active)
-
+				clientStore := suite.chainA.App.GetIBCKeeper().ClientKeeper.ClientStore(suite.chainA.GetContext(), subjectPath.EndpointA.ClientID)
+				tmClientState := subjectPath.EndpointA.GetClientState().(*ibctm.ClientState)
+				suite.Require().Equal(tmClientState.Status(suite.chainA.GetContext(), clientStore, suite.chainA.App.AppCodec()), exported.Active)
 			} else {
 				suite.Require().Error(err)
 				suite.Require().ErrorIs(err, tc.expErr)

@@ -1,27 +1,19 @@
 package ante_test
 
 import (
-	"fmt"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	testifysuite "github.com/stretchr/testify/suite"
 
-	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
-	clienttypes "github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
-	channeltypes "github.com/cosmos/ibc-go/v10/modules/core/04-channel/types"
-	channeltypesv2 "github.com/cosmos/ibc-go/v10/modules/core/04-channel/v2/types"
-	commitmenttypes "github.com/cosmos/ibc-go/v10/modules/core/23-commitment/types"
-	host "github.com/cosmos/ibc-go/v10/modules/core/24-host"
-	hostv2 "github.com/cosmos/ibc-go/v10/modules/core/24-host/v2"
-	"github.com/cosmos/ibc-go/v10/modules/core/ante"
-	"github.com/cosmos/ibc-go/v10/modules/core/exported"
-	ibctm "github.com/cosmos/ibc-go/v10/modules/light-clients/07-tendermint"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
-	"github.com/cosmos/ibc-go/v10/testing/mock/v2"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	"github.com/cosmos/ibc-go/v8/modules/core/ante"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
 type AnteTestSuite struct {
@@ -45,7 +37,7 @@ func (suite *AnteTestSuite) SetupTest() {
 	suite.coordinator.CommitNBlocks(suite.chainA, 2)
 	suite.coordinator.CommitNBlocks(suite.chainB, 2)
 	suite.path = ibctesting.NewPath(suite.chainA, suite.chainB)
-	suite.path.Setup()
+	suite.coordinator.Setup(suite.path)
 }
 
 // TestAnteTestSuite runs all the tests within this package.
@@ -54,7 +46,7 @@ func TestAnteTestSuite(t *testing.T) {
 }
 
 // createRecvPacketMessage creates a RecvPacket message for a packet sent from chain A to chain B.
-func (suite *AnteTestSuite) createRecvPacketMessage(isRedundant bool) *channeltypes.MsgRecvPacket {
+func (suite *AnteTestSuite) createRecvPacketMessage(isRedundant bool) sdk.Msg {
 	sequence, err := suite.path.EndpointA.SendPacket(clienttypes.NewHeight(2, 0), 0, ibctesting.MockPacketData)
 	suite.Require().NoError(err)
 
@@ -77,25 +69,6 @@ func (suite *AnteTestSuite) createRecvPacketMessage(isRedundant bool) *channelty
 	return channeltypes.NewMsgRecvPacket(packet, proof, proofHeight, suite.path.EndpointA.Chain.SenderAccount.GetAddress().String())
 }
 
-// createRecvPacketMessageV2 creates a V2 RecvPacket message for a packet sent from chain A to chain B.
-func (suite *AnteTestSuite) createRecvPacketMessageV2(isRedundant bool) *channeltypesv2.MsgRecvPacket {
-	packet, err := suite.path.EndpointA.MsgSendPacket(suite.chainA.GetTimeoutTimestampSecs(), mock.NewMockPayload(mock.ModuleNameA, mock.ModuleNameB))
-	suite.Require().NoError(err)
-
-	if isRedundant {
-		err = suite.path.EndpointB.MsgRecvPacket(packet)
-		suite.Require().NoError(err)
-	}
-
-	err = suite.path.EndpointB.UpdateClient()
-	suite.Require().NoError(err)
-
-	packetKey := hostv2.PacketCommitmentKey(packet.SourceClient, packet.Sequence)
-	proof, proofHeight := suite.chainA.QueryProof(packetKey)
-
-	return channeltypesv2.NewMsgRecvPacket(packet, proof, proofHeight, suite.path.EndpointA.Chain.SenderAccount.GetAddress().String())
-}
-
 // createAcknowledgementMessage creates an Acknowledgement message for a packet sent from chain B to chain A.
 func (suite *AnteTestSuite) createAcknowledgementMessage(isRedundant bool) sdk.Msg {
 	sequence, err := suite.path.EndpointB.SendPacket(clienttypes.NewHeight(2, 0), 0, ibctesting.MockPacketData)
@@ -113,35 +86,15 @@ func (suite *AnteTestSuite) createAcknowledgementMessage(isRedundant bool) sdk.M
 		suite.Require().NoError(err)
 	}
 
-	packetKey := host.PacketAcknowledgementKey(packet.GetDestPort(), packet.GetDestChannel(), packet.GetSequence())
+	packetKey := host.PacketAcknowledgementKey(packet.GetSourcePort(), packet.GetSourceChannel(), packet.GetSequence())
 	proof, proofHeight := suite.chainA.QueryProof(packetKey)
 
 	return channeltypes.NewMsgAcknowledgement(packet, ibctesting.MockAcknowledgement, proof, proofHeight, suite.path.EndpointA.Chain.SenderAccount.GetAddress().String())
 }
 
-// createAcknowledgementMessageV2 creates a V2 Acknowledgement message for a packet sent from chain B to chain A.
-func (suite *AnteTestSuite) createAcknowledgementMessageV2(isRedundant bool) *channeltypesv2.MsgAcknowledgement {
-	packet, err := suite.path.EndpointB.MsgSendPacket(suite.chainB.GetTimeoutTimestampSecs(), mock.NewMockPayload(mock.ModuleNameA, mock.ModuleNameB))
-	suite.Require().NoError(err)
-
-	err = suite.path.EndpointA.MsgRecvPacket(packet)
-	suite.Require().NoError(err)
-
-	ack := channeltypesv2.Acknowledgement{AppAcknowledgements: [][]byte{mock.MockRecvPacketResult.Acknowledgement}}
-	if isRedundant {
-		err = suite.path.EndpointB.MsgAcknowledgePacket(packet, ack)
-		suite.Require().NoError(err)
-	}
-
-	packetKey := hostv2.PacketAcknowledgementKey(packet.DestinationClient, packet.Sequence)
-	proof, proofHeight := suite.chainA.QueryProof(packetKey)
-
-	return channeltypesv2.NewMsgAcknowledgement(packet, ack, proof, proofHeight, suite.path.EndpointA.Chain.SenderAccount.GetAddress().String())
-}
-
 // createTimeoutMessage creates an Timeout message for a packet sent from chain B to chain A.
 func (suite *AnteTestSuite) createTimeoutMessage(isRedundant bool) sdk.Msg {
-	height := suite.chainA.LatestCommittedHeader.GetHeight()
+	height := suite.chainA.LastHeader.GetHeight()
 	timeoutHeight := clienttypes.NewHeight(height.GetRevisionNumber(), height.GetRevisionHeight()+1)
 
 	sequence, err := suite.path.EndpointB.SendPacket(timeoutHeight, 0, ibctesting.MockPacketData)
@@ -168,35 +121,15 @@ func (suite *AnteTestSuite) createTimeoutMessage(isRedundant bool) sdk.Msg {
 	return channeltypes.NewMsgTimeout(packet, sequence, proof, proofHeight, suite.path.EndpointA.Chain.SenderAccount.GetAddress().String())
 }
 
-// createTimeoutMessageV2 creates a V2 Timeout message for a packet sent from chain B to chain A.
-func (suite *AnteTestSuite) createTimeoutMessageV2(isRedundant bool) *channeltypesv2.MsgTimeout {
-	timeoutTimestamp := uint64(suite.chainB.GetContext().BlockTime().Unix())
-	packet, err := suite.path.EndpointB.MsgSendPacket(timeoutTimestamp, mock.NewMockPayload(mock.ModuleNameA, mock.ModuleNameB))
-	suite.Require().NoError(err)
-
-	suite.coordinator.IncrementTimeBy(time.Hour)
-	err = suite.path.EndpointB.UpdateClient()
-	suite.Require().NoError(err)
-
-	if isRedundant {
-		err = suite.path.EndpointB.MsgTimeoutPacket(packet)
-		suite.Require().NoError(err)
-	}
-
-	packetKey := hostv2.PacketReceiptKey(packet.SourceClient, packet.Sequence)
-	proof, proofHeight := suite.chainA.QueryProof(packetKey)
-
-	return channeltypesv2.NewMsgTimeout(packet, proof, proofHeight, suite.path.EndpointA.Chain.SenderAccount.GetAddress().String())
-}
-
 // createTimeoutOnCloseMessage creates an TimeoutOnClose message for a packet sent from chain B to chain A.
 func (suite *AnteTestSuite) createTimeoutOnCloseMessage(isRedundant bool) sdk.Msg {
-	height := suite.chainA.LatestCommittedHeader.GetHeight()
+	height := suite.chainA.LastHeader.GetHeight()
 	timeoutHeight := clienttypes.NewHeight(height.GetRevisionNumber(), height.GetRevisionHeight()+1)
 
 	sequence, err := suite.path.EndpointB.SendPacket(timeoutHeight, 0, ibctesting.MockPacketData)
 	suite.Require().NoError(err)
-	suite.path.EndpointA.UpdateChannel(func(channel *channeltypes.Channel) { channel.State = channeltypes.CLOSED })
+	err = suite.path.EndpointA.SetChannelState(channeltypes.CLOSED)
+	suite.Require().NoError(err)
 
 	packet := channeltypes.NewPacket(ibctesting.MockPacketData, sequence,
 		suite.path.EndpointB.ChannelConfig.PortID, suite.path.EndpointB.ChannelID,
@@ -212,9 +145,9 @@ func (suite *AnteTestSuite) createTimeoutOnCloseMessage(isRedundant bool) sdk.Ms
 	proof, proofHeight := suite.chainA.QueryProof(packetKey)
 
 	channelKey := host.ChannelKey(packet.GetDestPort(), packet.GetDestChannel())
-	closedProof, _ := suite.chainA.QueryProof(channelKey)
+	proofClosed, _ := suite.chainA.QueryProof(channelKey)
 
-	return channeltypes.NewMsgTimeoutOnClose(packet, 1, proof, closedProof, proofHeight, suite.path.EndpointA.Chain.SenderAccount.GetAddress().String())
+	return channeltypes.NewMsgTimeoutOnClose(packet, 1, proof, proofClosed, proofHeight, suite.path.EndpointA.Chain.SenderAccount.GetAddress().String())
 }
 
 func (suite *AnteTestSuite) createUpdateClientMessage() sdk.Msg {
@@ -227,8 +160,7 @@ func (suite *AnteTestSuite) createUpdateClientMessage() sdk.Msg {
 
 	switch endpoint.ClientConfig.GetClientType() {
 	case exported.Tendermint:
-		trustedHeight := endpoint.GetClientLatestHeight()
-		header, _ = endpoint.Counterparty.Chain.IBCClientHeader(endpoint.Counterparty.Chain.LatestCommittedHeader, trustedHeight.(clienttypes.Height))
+		header, _ = endpoint.Chain.ConstructUpdateTMClientHeader(endpoint.Counterparty.Chain, endpoint.ClientID)
 
 	default:
 	}
@@ -242,11 +174,11 @@ func (suite *AnteTestSuite) createUpdateClientMessage() sdk.Msg {
 	return msg
 }
 
-func (suite *AnteTestSuite) TestAnteDecoratorCheckTx() {
+func (suite *AnteTestSuite) TestAnteDecorator() {
 	testCases := []struct {
 		name     string
 		malleate func(suite *AnteTestSuite) []sdk.Msg
-		expError error
+		expPass  bool
 	}{
 		{
 			"success on one new RecvPacket message",
@@ -254,16 +186,7 @@ func (suite *AnteTestSuite) TestAnteDecoratorCheckTx() {
 				// the RecvPacket message has not been submitted to the chain yet, so it will succeed
 				return []sdk.Msg{suite.createRecvPacketMessage(false)}
 			},
-			nil,
-		},
-		{
-			"success on one new V2 RecvPacket message",
-			func(suite *AnteTestSuite) []sdk.Msg {
-				suite.path.SetupV2()
-				// the RecvPacket message has not been submitted to the chain yet, so it will succeed
-				return []sdk.Msg{suite.createRecvPacketMessageV2(false)}
-			},
-			nil,
+			true,
 		},
 		{
 			"success on one new Acknowledgement message",
@@ -271,16 +194,7 @@ func (suite *AnteTestSuite) TestAnteDecoratorCheckTx() {
 				// the Acknowledgement message has not been submitted to the chain yet, so it will succeed
 				return []sdk.Msg{suite.createAcknowledgementMessage(false)}
 			},
-			nil,
-		},
-		{
-			"success on one new V2 Acknowledgement message",
-			func(suite *AnteTestSuite) []sdk.Msg {
-				suite.path.SetupV2()
-				// the Acknowledgement message has not been submitted to the chain yet, so it will succeed
-				return []sdk.Msg{suite.createAcknowledgementMessageV2(false)}
-			},
-			nil,
+			true,
 		},
 		{
 			"success on one new Timeout message",
@@ -288,16 +202,7 @@ func (suite *AnteTestSuite) TestAnteDecoratorCheckTx() {
 				// the Timeout message has not been submitted to the chain yet, so it will succeed
 				return []sdk.Msg{suite.createTimeoutMessage(false)}
 			},
-			nil,
-		},
-		{
-			"success on one new Timeout V2 message",
-			func(suite *AnteTestSuite) []sdk.Msg {
-				suite.path.SetupV2()
-				// the Timeout message has not been submitted to the chain yet, so it will succeed
-				return []sdk.Msg{suite.createTimeoutMessageV2(false)}
-			},
-			nil,
+			true,
 		},
 		{
 			"success on one new TimeoutOnClose message",
@@ -305,7 +210,7 @@ func (suite *AnteTestSuite) TestAnteDecoratorCheckTx() {
 				// the TimeoutOnClose message has not been submitted to the chain yet, so it will succeed
 				return []sdk.Msg{suite.createTimeoutOnCloseMessage(false)}
 			},
-			nil,
+			true,
 		},
 		{
 			"success on three new messages of each type",
@@ -334,7 +239,7 @@ func (suite *AnteTestSuite) TestAnteDecoratorCheckTx() {
 				}
 				return msgs
 			},
-			nil,
+			true,
 		},
 		{
 			"success on three redundant messages of RecvPacket, Acknowledgement and TimeoutOnClose, and one new Timeout message",
@@ -364,7 +269,7 @@ func (suite *AnteTestSuite) TestAnteDecoratorCheckTx() {
 				}
 				return msgs
 			},
-			nil,
+			true,
 		},
 		{
 			"success on one new message and two redundant messages of each type",
@@ -394,21 +299,21 @@ func (suite *AnteTestSuite) TestAnteDecoratorCheckTx() {
 				}
 				return msgs
 			},
-			nil,
+			true,
 		},
 		{
 			"success on one new UpdateClient message",
 			func(suite *AnteTestSuite) []sdk.Msg {
 				return []sdk.Msg{suite.createUpdateClientMessage()}
 			},
-			nil,
+			true,
 		},
 		{
 			"success on three new UpdateClient messages",
 			func(suite *AnteTestSuite) []sdk.Msg {
 				return []sdk.Msg{suite.createUpdateClientMessage(), suite.createUpdateClientMessage(), suite.createUpdateClientMessage()}
 			},
-			nil,
+			true,
 		},
 		{
 			"success on three new Updateclient messages and one new RecvPacket message",
@@ -420,7 +325,7 @@ func (suite *AnteTestSuite) TestAnteDecoratorCheckTx() {
 					suite.createRecvPacketMessage(false),
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"success on three redundant RecvPacket messages and one SubmitMisbehaviour message",
@@ -435,36 +340,14 @@ func (suite *AnteTestSuite) TestAnteDecoratorCheckTx() {
 				msgs = append(msgs, &clienttypes.MsgSubmitMisbehaviour{}) //nolint:staticcheck // we're using the deprecated message for testing
 				return msgs
 			},
-			nil,
-		},
-		{
-			"success on app callback error, app callbacks are skipped for performance",
-			func(suite *AnteTestSuite) []sdk.Msg {
-				suite.chainB.GetSimApp().IBCMockModule.IBCApp.OnRecvPacket = func(
-					ctx sdk.Context, channelVersion string, packet channeltypes.Packet, relayer sdk.AccAddress,
-				) exported.Acknowledgement {
-					panic(fmt.Errorf("failed OnRecvPacket mock callback"))
-				}
-
-				// the RecvPacket message has not been submitted to the chain yet, so it will succeed
-				return []sdk.Msg{suite.createRecvPacketMessage(false)}
-			},
-			nil,
+			true,
 		},
 		{
 			"no success on one redundant RecvPacket message",
 			func(suite *AnteTestSuite) []sdk.Msg {
 				return []sdk.Msg{suite.createRecvPacketMessage(true)}
 			},
-			channeltypes.ErrRedundantTx,
-		},
-		{
-			"no success on one redundant V2 RecvPacket message",
-			func(suite *AnteTestSuite) []sdk.Msg {
-				suite.path.SetupV2()
-				return []sdk.Msg{suite.createRecvPacketMessageV2(true)}
-			},
-			channeltypes.ErrRedundantTx,
+			false,
 		},
 		{
 			"no success on three redundant messages of each type",
@@ -489,12 +372,12 @@ func (suite *AnteTestSuite) TestAnteDecoratorCheckTx() {
 				}
 				return msgs
 			},
-			channeltypes.ErrRedundantTx,
+			false,
 		},
 		{
 			"no success on one new UpdateClient message and three redundant RecvPacket messages",
 			func(suite *AnteTestSuite) []sdk.Msg {
-				msgs := []sdk.Msg{suite.createUpdateClientMessage()}
+				msgs := []sdk.Msg{&clienttypes.MsgUpdateClient{}}
 
 				for i := 1; i <= 3; i++ {
 					msgs = append(msgs, suite.createRecvPacketMessage(true))
@@ -502,40 +385,7 @@ func (suite *AnteTestSuite) TestAnteDecoratorCheckTx() {
 
 				return msgs
 			},
-			channeltypes.ErrRedundantTx,
-		},
-		{
-			"no success on one new UpdateClient message: invalid client identifier",
-			func(suite *AnteTestSuite) []sdk.Msg {
-				clientMsg, err := codectypes.NewAnyWithValue(&ibctm.Header{})
-				suite.Require().NoError(err)
-
-				msgs := []sdk.Msg{&clienttypes.MsgUpdateClient{ClientId: ibctesting.InvalidID, ClientMessage: clientMsg}}
-				return msgs
-			},
-			clienttypes.ErrClientNotActive,
-		},
-		{
-			"no success on one new UpdateClient message: client module not found",
-			func(suite *AnteTestSuite) []sdk.Msg {
-				clientMsg, err := codectypes.NewAnyWithValue(&ibctm.Header{})
-				suite.Require().NoError(err)
-
-				msgs := []sdk.Msg{&clienttypes.MsgUpdateClient{ClientId: clienttypes.FormatClientIdentifier("08-wasm", 1), ClientMessage: clientMsg}}
-				return msgs
-			},
-			clienttypes.ErrClientNotActive,
-		},
-		{
-			"no success on one new UpdateClient message: no consensus state for trusted height",
-			func(suite *AnteTestSuite) []sdk.Msg {
-				clientMsg, err := codectypes.NewAnyWithValue(&ibctm.Header{TrustedHeight: clienttypes.NewHeight(1, 10000)})
-				suite.Require().NoError(err)
-
-				msgs := []sdk.Msg{&clienttypes.MsgUpdateClient{ClientId: suite.path.EndpointA.ClientID, ClientMessage: clientMsg}}
-				return msgs
-			},
-			clienttypes.ErrConsensusStateNotFound,
+			false,
 		},
 		{
 			"no success on three new UpdateClient messages and three redundant messages of each type",
@@ -560,7 +410,7 @@ func (suite *AnteTestSuite) TestAnteDecoratorCheckTx() {
 				}
 				return msgs
 			},
-			channeltypes.ErrRedundantTx,
+			false,
 		},
 		{
 			"no success on one new message and one invalid message",
@@ -575,7 +425,7 @@ func (suite *AnteTestSuite) TestAnteDecoratorCheckTx() {
 					channeltypes.NewMsgRecvPacket(packet, []byte("proof"), clienttypes.NewHeight(1, 1), "signer"),
 				}
 			},
-			commitmenttypes.ErrInvalidProof,
+			false,
 		},
 		{
 			"no success on one new message and one redundant message in the same block",
@@ -599,7 +449,7 @@ func (suite *AnteTestSuite) TestAnteDecoratorCheckTx() {
 
 				return []sdk.Msg{msg}
 			},
-			channeltypes.ErrRedundantTx,
+			false,
 		},
 	}
 
@@ -630,119 +480,10 @@ func (suite *AnteTestSuite) TestAnteDecoratorCheckTx() {
 			suite.Require().NoError(err, "antedecorator should not error on DeliverTx")
 
 			_, err = decorator.AnteHandle(checkCtx, tx, false, next)
-			if tc.expError == nil {
+			if tc.expPass {
 				suite.Require().NoError(err, "non-strict decorator did not pass as expected")
 			} else {
-				suite.Require().ErrorIs(err, tc.expError, "non-strict antehandler did not return error as expected")
-			}
-		})
-	}
-}
-
-func (suite *AnteTestSuite) TestAnteDecoratorReCheckTx() {
-	testCases := []struct {
-		name     string
-		malleate func(suite *AnteTestSuite) []sdk.Msg
-		expError error
-	}{
-		{
-			"success on one new RecvPacket message",
-			func(suite *AnteTestSuite) []sdk.Msg {
-				// the RecvPacket message has not been submitted to the chain yet, so it will succeed
-				return []sdk.Msg{suite.createRecvPacketMessage(false)}
-			},
-			nil,
-		},
-		{
-			"success on one new V2 RecvPacket message",
-			func(suite *AnteTestSuite) []sdk.Msg {
-				suite.path.SetupV2()
-				// the RecvPacket message has not been submitted to the chain yet, so it will succeed
-				return []sdk.Msg{suite.createRecvPacketMessageV2(false)}
-			},
-			nil,
-		},
-		{
-			"success on one redundant and one new RecvPacket message",
-			func(suite *AnteTestSuite) []sdk.Msg {
-				return []sdk.Msg{
-					suite.createRecvPacketMessage(true),
-					suite.createRecvPacketMessage(false),
-				}
-			},
-			nil,
-		},
-		{
-			"success on invalid proof (proof checks occur in checkTx)",
-			func(suite *AnteTestSuite) []sdk.Msg {
-				msg := suite.createRecvPacketMessage(false)
-				msg.ProofCommitment = []byte("invalid-proof")
-				return []sdk.Msg{msg}
-			},
-			nil,
-		},
-		{
-			"success on app callback error, app callbacks are skipped for performance",
-			func(suite *AnteTestSuite) []sdk.Msg {
-				suite.chainB.GetSimApp().IBCMockModule.IBCApp.OnRecvPacket = func(
-					ctx sdk.Context, channelVersion string, packet channeltypes.Packet, relayer sdk.AccAddress,
-				) exported.Acknowledgement {
-					panic(fmt.Errorf("failed OnRecvPacket mock callback"))
-				}
-
-				// the RecvPacket message has not been submitted to the chain yet, so it will succeed
-				return []sdk.Msg{suite.createRecvPacketMessage(false)}
-			},
-			nil,
-		},
-		{
-			"no success on one redundant RecvPacket message",
-			func(suite *AnteTestSuite) []sdk.Msg {
-				return []sdk.Msg{suite.createRecvPacketMessage(true)}
-			},
-			channeltypes.ErrRedundantTx,
-		},
-		{
-			"no success on one redundant V2 RecvPacket message",
-			func(suite *AnteTestSuite) []sdk.Msg {
-				suite.path.SetupV2()
-				return []sdk.Msg{suite.createRecvPacketMessageV2(true)}
-			},
-			channeltypes.ErrRedundantTx,
-		},
-	}
-
-	for _, tc := range testCases {
-		tc := tc
-
-		suite.Run(tc.name, func() {
-			// reset suite
-			suite.SetupTest()
-
-			k := suite.chainB.App.GetIBCKeeper()
-			decorator := ante.NewRedundantRelayDecorator(k)
-
-			msgs := tc.malleate(suite)
-
-			deliverCtx := suite.chainB.GetContext().WithIsCheckTx(false)
-			reCheckCtx := suite.chainB.GetContext().WithIsReCheckTx(true)
-
-			// create multimsg tx
-			txBuilder := suite.chainB.TxConfig.NewTxBuilder()
-			err := txBuilder.SetMsgs(msgs...)
-			suite.Require().NoError(err)
-			tx := txBuilder.GetTx()
-
-			next := func(ctx sdk.Context, tx sdk.Tx, simulate bool) (newCtx sdk.Context, err error) { return ctx, nil }
-
-			_, err = decorator.AnteHandle(deliverCtx, tx, false, next)
-			suite.Require().NoError(err, "antedecorator should not error on DeliverTx")
-
-			_, err = decorator.AnteHandle(reCheckCtx, tx, false, next)
-			if tc.expError == nil {
-				suite.Require().NoError(err, "non-strict decorator did not pass as expected")
-			} else {
-				suite.Require().ErrorIs(err, tc.expError, "non-strict antehandler did not return error as expected")
+				suite.Require().Error(err, "non-strict antehandler did not return error as expected")
 			}
 		})
 	}

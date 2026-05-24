@@ -7,9 +7,9 @@ import (
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
-	clienttypes "github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
-	host "github.com/cosmos/ibc-go/v10/modules/core/24-host"
-	ibcerrors "github.com/cosmos/ibc-go/v10/modules/core/errors"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	ibcerrors "github.com/cosmos/ibc-go/v8/modules/core/errors"
 )
 
 const (
@@ -42,6 +42,16 @@ func (msg MsgUpdateParams) ValidateBasic() error {
 	return nil
 }
 
+// GetSigners implements sdk.Msg
+func (msg MsgUpdateParams) GetSigners() []sdk.AccAddress {
+	accAddr, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		panic(err)
+	}
+
+	return []sdk.AccAddress{accAddr}
+}
+
 // NewMsgTransfer creates a new MsgTransfer instance
 func NewMsgTransfer(
 	sourcePort, sourceChannel string,
@@ -61,40 +71,24 @@ func NewMsgTransfer(
 	}
 }
 
-// NewMsgTransferWithEncoding creates a new MsgTransfer instance
-// with the provided encoding
-func NewMsgTransferWithEncoding(
-	sourcePort, sourceChannel string,
-	token sdk.Coin, sender, receiver string,
-	timeoutHeight clienttypes.Height, timeoutTimestamp uint64,
-	memo string, encoding string,
-) *MsgTransfer {
-	return &MsgTransfer{
-		SourcePort:       sourcePort,
-		SourceChannel:    sourceChannel,
-		Token:            token,
-		Sender:           sender,
-		Receiver:         receiver,
-		TimeoutHeight:    timeoutHeight,
-		TimeoutTimestamp: timeoutTimestamp,
-		Memo:             memo,
-		Encoding:         encoding,
-	}
-}
-
 // ValidateBasic performs a basic check of the MsgTransfer fields.
 // NOTE: timeout height or timestamp values can be 0 to disable the timeout.
 // NOTE: The recipient addresses format is not validated as the format defined by
 // the chain is not known to IBC.
 func (msg MsgTransfer) ValidateBasic() error {
-	if err := msg.validateIdentifiers(); err != nil {
-		return err
+	if err := host.PortIdentifierValidator(msg.SourcePort); err != nil {
+		return errorsmod.Wrap(err, "invalid source port ID")
 	}
-
-	if !isValidIBCCoin(msg.Token) {
+	if err := host.ChannelIdentifierValidator(msg.SourceChannel); err != nil {
+		return errorsmod.Wrap(err, "invalid source channel ID")
+	}
+	if !msg.Token.IsValid() {
 		return errorsmod.Wrap(ibcerrors.ErrInvalidCoins, msg.Token.String())
 	}
-
+	if !msg.Token.IsPositive() {
+		return errorsmod.Wrap(ibcerrors.ErrInsufficientFunds, msg.Token.String())
+	}
+	// NOTE: sender format must be validated as it is required by the GetSigners function.
 	_, err := sdk.AccAddressFromBech32(msg.Sender)
 	if err != nil {
 		return errorsmod.Wrapf(ibcerrors.ErrInvalidAddress, "string could not be parsed as address: %v", err)
@@ -108,41 +102,14 @@ func (msg MsgTransfer) ValidateBasic() error {
 	if len(msg.Memo) > MaximumMemoLength {
 		return errorsmod.Wrapf(ErrInvalidMemo, "memo must not exceed %d bytes", MaximumMemoLength)
 	}
-
-	return nil
+	return ValidateIBCDenom(msg.Token.Denom)
 }
 
-// validateIdentifiers checks if the source port and channel identifiers are valid
-func (msg MsgTransfer) validateIdentifiers() error {
-	if err := host.PortIdentifierValidator(msg.SourcePort); err != nil {
-		return errorsmod.Wrapf(err, "invalid source port ID %s", msg.SourcePort)
+// GetSigners implements sdk.Msg
+func (msg MsgTransfer) GetSigners() []sdk.AccAddress {
+	signer, err := sdk.AccAddressFromBech32(msg.Sender)
+	if err != nil {
+		panic(err)
 	}
-	if err := host.ChannelIdentifierValidator(msg.SourceChannel); err != nil {
-		return errorsmod.Wrapf(err, "invalid source channel ID %s", msg.SourceChannel)
-	}
-
-	return nil
-}
-
-// isValidIBCCoin returns true if the token provided is valid,
-// and should be used to transfer tokens.
-func isValidIBCCoin(coin sdk.Coin) bool {
-	return validateIBCCoin(coin) == nil
-}
-
-// validateIBCCoin returns true if the token provided is valid,
-// and should be used to transfer tokens. The token must
-// have a positive amount.
-func validateIBCCoin(coin sdk.Coin) error {
-	if err := coin.Validate(); err != nil {
-		return err
-	}
-	if !coin.IsPositive() {
-		return errorsmod.Wrap(ErrInvalidAmount, "amount must be positive")
-	}
-	if err := validateIBCDenom(coin.GetDenom()); err != nil {
-		return errorsmod.Wrap(ErrInvalidDenomForTransfer, err.Error())
-	}
-
-	return nil
+	return []sdk.AccAddress{signer}
 }

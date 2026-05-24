@@ -4,21 +4,157 @@ import (
 	"fmt"
 	"time"
 
-	errorsmod "cosmossdk.io/errors"
-
-	clienttypes "github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
-	"github.com/cosmos/ibc-go/v10/modules/core/03-connection/types"
-	channeltypes "github.com/cosmos/ibc-go/v10/modules/core/04-channel/types"
-	commitmenttypes "github.com/cosmos/ibc-go/v10/modules/core/23-commitment/types"
-	host "github.com/cosmos/ibc-go/v10/modules/core/24-host"
-	ibcerrors "github.com/cosmos/ibc-go/v10/modules/core/errors"
-	"github.com/cosmos/ibc-go/v10/modules/core/exported"
-	ibctm "github.com/cosmos/ibc-go/v10/modules/light-clients/07-tendermint"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
-	ibcmock "github.com/cosmos/ibc-go/v10/testing/mock"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/03-connection/types"
+	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	ibctm "github.com/cosmos/ibc-go/v8/modules/light-clients/07-tendermint"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
+	ibcmock "github.com/cosmos/ibc-go/v8/testing/mock"
 )
 
 var defaultTimeoutHeight = clienttypes.NewHeight(1, 100000)
+
+// TestVerifyClientState verifies a client state of chainA
+// stored on path.EndpointB (which is on chainB)
+func (suite *KeeperTestSuite) TestVerifyClientState() {
+	var (
+		path       *ibctesting.Path
+		heightDiff uint64
+	)
+	cases := []struct {
+		name     string
+		malleate func()
+		expPass  bool
+	}{
+		{"verification success", func() {}, true},
+		{"client state not found", func() {
+			connection := path.EndpointA.GetConnection()
+			connection.ClientId = ibctesting.InvalidID
+			path.EndpointA.SetConnection(connection)
+		}, false},
+		{"consensus state for proof height not found", func() {
+			heightDiff = 5
+		}, false},
+		{"verification failed", func() {
+			counterpartyClient := path.EndpointB.GetClientState().(*ibctm.ClientState)
+			counterpartyClient.ChainId = "wrongChainID"
+			path.EndpointB.SetClientState(counterpartyClient)
+		}, false},
+		{"client status is not active - client is expired", func() {
+			clientState := path.EndpointA.GetClientState().(*ibctm.ClientState)
+			clientState.FrozenHeight = clienttypes.NewHeight(0, 1)
+			path.EndpointA.SetClientState(clientState)
+		}, false},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
+			heightDiff = 0    // must be explicitly changed
+
+			path = ibctesting.NewPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(path)
+
+			tc.malleate()
+
+			counterpartyClient, clientProof := path.EndpointB.QueryClientStateProof()
+			proofHeight := clienttypes.NewHeight(1, uint64(suite.chainB.GetContext().BlockHeight()-1))
+
+			connection := path.EndpointA.GetConnection()
+
+			err := suite.chainA.App.GetIBCKeeper().ConnectionKeeper.VerifyClientState(
+				suite.chainA.GetContext(), connection,
+				malleateHeight(proofHeight, heightDiff), clientProof, counterpartyClient,
+			)
+
+			if tc.expPass {
+				suite.Require().NoError(err)
+			} else {
+				suite.Require().Error(err)
+			}
+		})
+	}
+}
+
+// TestVerifyClientConsensusState verifies that the consensus state of
+// chainA stored on path.EndpointB.ClientID (which is on chainB) matches the consensus
+// state for chainA at that height.
+func (suite *KeeperTestSuite) TestVerifyClientConsensusState() {
+	var (
+		path       *ibctesting.Path
+		heightDiff uint64
+	)
+	cases := []struct {
+		name     string
+		malleate func()
+		expPass  bool
+	}{
+		{"verification success", func() {}, true},
+		{"client state not found", func() {
+			connection := path.EndpointA.GetConnection()
+			connection.ClientId = ibctesting.InvalidID
+			path.EndpointA.SetConnection(connection)
+		}, false},
+		{"consensus state not found", func() {
+			heightDiff = 5
+		}, false},
+		{"verification failed", func() {
+			clientState := suite.chainB.GetClientState(path.EndpointB.ClientID)
+
+			// give chainB wrong consensus state for chainA
+			consState, found := suite.chainB.App.GetIBCKeeper().ClientKeeper.GetLatestClientConsensusState(suite.chainB.GetContext(), path.EndpointB.ClientID)
+			suite.Require().True(found)
+
+			tmConsState, ok := consState.(*ibctm.ConsensusState)
+			suite.Require().True(ok)
+
+			tmConsState.Timestamp = time.Now()
+			suite.chainB.App.GetIBCKeeper().ClientKeeper.SetClientConsensusState(suite.chainB.GetContext(), path.EndpointB.ClientID, clientState.GetLatestHeight(), tmConsState)
+
+			suite.coordinator.CommitBlock(suite.chainB)
+		}, false},
+		{"client status is not active - client is expired", func() {
+			clientState := path.EndpointA.GetClientState().(*ibctm.ClientState)
+			clientState.FrozenHeight = clienttypes.NewHeight(0, 1)
+			path.EndpointA.SetClientState(clientState)
+		}, false},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+
+		suite.Run(tc.name, func() {
+			suite.SetupTest() // reset
+			heightDiff = 0    // must be explicitly changed in malleate
+			path = ibctesting.NewPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(path)
+
+			tc.malleate()
+
+			connection := path.EndpointA.GetConnection()
+
+			proof, consensusHeight := suite.chainB.QueryConsensusStateProof(path.EndpointB.ClientID)
+			proofHeight := clienttypes.NewHeight(1, uint64(suite.chainB.GetContext().BlockHeight()-1))
+			consensusState, err := suite.chainA.App.GetIBCKeeper().ClientKeeper.GetSelfConsensusState(suite.chainA.GetContext(), consensusHeight)
+			suite.Require().NoError(err)
+
+			err = suite.chainA.App.GetIBCKeeper().ConnectionKeeper.VerifyClientConsensusState(
+				suite.chainA.GetContext(), connection,
+				malleateHeight(proofHeight, heightDiff), consensusHeight, proof, consensusState,
+			)
+
+			if tc.expPass {
+				suite.Require().NoError(err)
+			} else {
+				suite.Require().Error(err)
+			}
+		})
+	}
+}
 
 // TestVerifyConnectionState verifies the connection state of the connection
 // on chainB. The connections on chainA and chainB are fully opened.
@@ -30,21 +166,27 @@ func (suite *KeeperTestSuite) TestVerifyConnectionState() {
 	cases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
-		{"verification success", func() {}, nil},
+		{"verification success", func() {}, true},
+		{"client state not found - changed client ID", func() {
+			connection := path.EndpointA.GetConnection()
+			connection.ClientId = ibctesting.InvalidID
+			path.EndpointA.SetConnection(connection)
+		}, false},
 		{"consensus state not found - increased proof height", func() {
 			heightDiff = 5
-		}, errorsmod.Wrap(ibcerrors.ErrInvalidHeight, "failed connection state verification for client (07-tendermint-0): client state height < proof height ({1 9} < {1 14}), please ensure the client has been updated")},
+		}, false},
 		{"verification failed - connection state is different than proof", func() {
-			path.EndpointA.UpdateConnection(func(c *types.ConnectionEnd) { c.State = types.TRYOPEN })
-		}, errorsmod.Wrap(ibcerrors.ErrInvalidHeight, "failed connection state verification for client (07-tendermint-0): client state height < proof height ({1 9} < {1 14}), please ensure the client has been updated")},
+			connection := path.EndpointA.GetConnection()
+			connection.State = types.TRYOPEN
+			path.EndpointA.SetConnection(connection)
+		}, false},
 		{"client status is not active - client is expired", func() {
-			clientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-			suite.Require().True(ok)
+			clientState := path.EndpointA.GetClientState().(*ibctm.ClientState)
 			clientState.FrozenHeight = clienttypes.NewHeight(0, 1)
 			path.EndpointA.SetClientState(clientState)
-		}, errorsmod.Wrap(clienttypes.ErrClientNotActive, "client (07-tendermint-0) status is Frozen")},
+		}, false},
 	}
 
 	for _, tc := range cases {
@@ -54,7 +196,7 @@ func (suite *KeeperTestSuite) TestVerifyConnectionState() {
 			suite.SetupTest() // reset
 
 			path = ibctesting.NewPath(suite.chainA, suite.chainB)
-			path.SetupConnections()
+			suite.coordinator.SetupConnections(path)
 
 			connectionKey := host.ConnectionKey(path.EndpointB.ConnectionID)
 			proof, proofHeight := suite.chainB.QueryProof(connectionKey)
@@ -70,11 +212,10 @@ func (suite *KeeperTestSuite) TestVerifyConnectionState() {
 				malleateHeight(proofHeight, heightDiff), proof, path.EndpointB.ConnectionID, expectedConnection,
 			)
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err)
 			} else {
 				suite.Require().Error(err)
-				suite.Require().ErrorIs(err, tc.expErr)
 			}
 		})
 	}
@@ -90,21 +231,27 @@ func (suite *KeeperTestSuite) TestVerifyChannelState() {
 	cases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
-		{"verification success", func() {}, nil},
+		{"verification success", func() {}, true},
+		{"client state not found- changed client ID", func() {
+			connection := path.EndpointA.GetConnection()
+			connection.ClientId = ibctesting.InvalidID
+			path.EndpointA.SetConnection(connection)
+		}, false},
 		{"consensus state not found - increased proof height", func() {
 			heightDiff = 5
-		}, errorsmod.Wrap(ibcerrors.ErrInvalidHeight, "failed channel state verification for client (07-tendermint-0): client state height < proof height ({1 15} < {1 20}), please ensure the client has been updated")},
+		}, false},
 		{"verification failed - changed channel state", func() {
-			path.EndpointA.UpdateChannel(func(channel *channeltypes.Channel) { channel.State = channeltypes.TRYOPEN })
-		}, errorsmod.Wrap(ibcerrors.ErrInvalidHeight, "failed channel state verification for client (07-tendermint-0): client state height < proof height ({1 15} < {1 20}), please ensure the client has been updated")},
+			channel := path.EndpointA.GetChannel()
+			channel.State = channeltypes.TRYOPEN
+			path.EndpointA.SetChannel(channel)
+		}, false},
 		{"client status is not active - client is expired", func() {
-			clientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-			suite.Require().True(ok)
+			clientState := path.EndpointA.GetClientState().(*ibctm.ClientState)
 			clientState.FrozenHeight = clienttypes.NewHeight(0, 1)
 			path.EndpointA.SetClientState(clientState)
-		}, errorsmod.Wrap(clienttypes.ErrClientNotActive, "client (07-tendermint-0) status is Frozen")},
+		}, false},
 	}
 
 	for _, tc := range cases {
@@ -114,7 +261,7 @@ func (suite *KeeperTestSuite) TestVerifyChannelState() {
 			suite.SetupTest() // reset
 
 			path = ibctesting.NewPath(suite.chainA, suite.chainB)
-			path.Setup()
+			suite.coordinator.Setup(path)
 
 			channelKey := host.ChannelKey(path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID)
 			proof, proofHeight := suite.chainB.QueryProof(channelKey)
@@ -129,17 +276,16 @@ func (suite *KeeperTestSuite) TestVerifyChannelState() {
 				path.EndpointB.ChannelConfig.PortID, path.EndpointB.ChannelID, channel,
 			)
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err)
 			} else {
 				suite.Require().Error(err)
-				suite.Require().ErrorIs(err, tc.expErr)
 			}
 		})
 	}
 }
 
-// TestVerifyPacketCommitment has chainB verify the packet commitment
+// TestVerifyPacketCommitmentState has chainB verify the packet commitment
 // on channelA. The channels on chainA and chainB are fully opened and a
 // packet is sent from chainA to chainB, but has not been received.
 func (suite *KeeperTestSuite) TestVerifyPacketCommitment() {
@@ -153,33 +299,37 @@ func (suite *KeeperTestSuite) TestVerifyPacketCommitment() {
 	cases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
-		{"verification success", func() {}, nil},
+		{"verification success", func() {}, true},
 		{"verification success: delay period passed", func() {
 			delayTimePeriod = uint64(1 * time.Second.Nanoseconds())
-		}, nil},
+		}, true},
 		{"delay time period has not passed", func() {
 			delayTimePeriod = uint64(1 * time.Hour.Nanoseconds())
-		}, errorsmod.Wrap(ibctm.ErrDelayPeriodNotPassed, "failed packet commitment verification for client (07-tendermint-0): cannot verify packet until time: 1577926940000000000, current time: 1577923345000000000")},
+		}, false},
 		{"delay block period has not passed", func() {
 			// make timePerBlock 1 nanosecond so that block delay is not passed.
 			// must also set a non-zero time delay to ensure block delay is enforced.
 			delayTimePeriod = uint64(1 * time.Second.Nanoseconds())
 			timePerBlock = 1
-		}, errorsmod.Wrap(ibctm.ErrDelayPeriodNotPassed, "failed packet commitment verification for client (07-tendermint-0): cannot verify packet until height: 1-1000000016, current height: 1-17")},
+		}, false},
+		{"client state not found- changed client ID", func() {
+			connection := path.EndpointB.GetConnection()
+			connection.ClientId = ibctesting.InvalidID
+			path.EndpointB.SetConnection(connection)
+		}, false},
 		{"consensus state not found - increased proof height", func() {
 			heightDiff = 5
-		}, errorsmod.Wrap(ibcerrors.ErrInvalidHeight, "failed packet commitment verification for client (07-tendermint-0): client state height < proof height ({1 17} < {1 22}), please ensure the client has been updated")},
+		}, false},
 		{"verification failed - changed packet commitment state", func() {
 			packet.Data = []byte(ibctesting.InvalidID)
-		}, errorsmod.Wrap(commitmenttypes.ErrInvalidProof, "failed packet commitment verification for client (07-tendermint-0): failed to verify membership proof at index 0: provided value doesn't match proof")},
+		}, false},
 		{"client status is not active - client is expired", func() {
-			clientState, ok := path.EndpointB.GetClientState().(*ibctm.ClientState)
-			suite.Require().True(ok)
+			clientState := path.EndpointB.GetClientState().(*ibctm.ClientState)
 			clientState.FrozenHeight = clienttypes.NewHeight(0, 1)
 			path.EndpointB.SetClientState(clientState)
-		}, errorsmod.Wrap(clienttypes.ErrClientNotActive, "client (07-tendermint-0) status is Frozen")},
+		}, false},
 	}
 
 	for _, tc := range cases {
@@ -189,7 +339,7 @@ func (suite *KeeperTestSuite) TestVerifyPacketCommitment() {
 			suite.SetupTest() // reset
 
 			path = ibctesting.NewPath(suite.chainA, suite.chainB)
-			path.Setup()
+			suite.coordinator.Setup(path)
 
 			sequence, err := path.EndpointA.SendPacket(defaultTimeoutHeight, 0, ibctesting.MockPacketData)
 			suite.Require().NoError(err)
@@ -211,17 +361,16 @@ func (suite *KeeperTestSuite) TestVerifyPacketCommitment() {
 				suite.chainB.App.GetIBCKeeper().ConnectionKeeper.SetParams(suite.chainB.GetContext(), types.NewParams(timePerBlock))
 			}
 
-			commitment := channeltypes.CommitPacket(packet)
+			commitment := channeltypes.CommitPacket(suite.chainB.App.GetIBCKeeper().Codec(), packet)
 			err = suite.chainB.App.GetIBCKeeper().ConnectionKeeper.VerifyPacketCommitment(
 				suite.chainB.GetContext(), connection, malleateHeight(proofHeight, heightDiff), proof,
 				packet.GetSourcePort(), packet.GetSourceChannel(), packet.GetSequence(), commitment,
 			)
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err)
 			} else {
 				suite.Require().Error(err)
-				suite.Require().ErrorIs(err, tc.expErr)
 			}
 		})
 	}
@@ -242,33 +391,37 @@ func (suite *KeeperTestSuite) TestVerifyPacketAcknowledgement() {
 	cases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
-		{"verification success", func() {}, nil},
+		{"verification success", func() {}, true},
 		{"verification success: delay period passed", func() {
 			delayTimePeriod = uint64(1 * time.Second.Nanoseconds())
-		}, nil},
+		}, true},
 		{"delay time period has not passed", func() {
 			delayTimePeriod = uint64(1 * time.Hour.Nanoseconds())
-		}, errorsmod.Wrap(ibctm.ErrDelayPeriodNotPassed, "failed packet acknowledgement verification for client (07-tendermint-0): cannot verify packet until time: 1577934160000000000, current time: 1577930565000000000")},
+		}, false},
 		{"delay block period has not passed", func() {
 			// make timePerBlock 1 nanosecond so that block delay is not passed.
 			// must also set a non-zero time delay to ensure block delay is enforced.
 			delayTimePeriod = uint64(1 * time.Second.Nanoseconds())
 			timePerBlock = 1
-		}, errorsmod.Wrap(ibctm.ErrDelayPeriodNotPassed, "failed packet acknowledgement verification for client (07-tendermint-0): cannot verify packet until height: 1-1000000018, current height: 1-19")},
+		}, false},
+		{"client state not found- changed client ID", func() {
+			connection := path.EndpointA.GetConnection()
+			connection.ClientId = ibctesting.InvalidID
+			path.EndpointA.SetConnection(connection)
+		}, false},
 		{"consensus state not found - increased proof height", func() {
 			heightDiff = 5
-		}, errorsmod.Wrap(ibcerrors.ErrInvalidHeight, "failed packet acknowledgement verification for client (07-tendermint-0): client state height < proof height ({1 19} < {1 24}), please ensure the client has been updated")},
+		}, false},
 		{"verification failed - changed acknowledgement", func() {
 			ack = ibcmock.MockFailAcknowledgement
-		}, errorsmod.Wrap(commitmenttypes.ErrInvalidProof, "failed packet acknowledgement verification for client (07-tendermint-0): failed to verify membership proof at index 0: provided value doesn't match proof")},
+		}, false},
 		{"client status is not active - client is expired", func() {
-			clientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-			suite.Require().True(ok)
+			clientState := path.EndpointA.GetClientState().(*ibctm.ClientState)
 			clientState.FrozenHeight = clienttypes.NewHeight(0, 1)
 			path.EndpointA.SetClientState(clientState)
-		}, errorsmod.Wrap(clienttypes.ErrClientNotActive, "client (07-tendermint-0) status is Frozen")},
+		}, false},
 	}
 
 	for _, tc := range cases {
@@ -279,7 +432,7 @@ func (suite *KeeperTestSuite) TestVerifyPacketAcknowledgement() {
 			ack = ibcmock.MockAcknowledgement // must be explicitly changed
 
 			path = ibctesting.NewPath(suite.chainA, suite.chainB)
-			path.Setup()
+			suite.coordinator.Setup(path)
 
 			// send and receive packet
 			sequence, err := path.EndpointA.SendPacket(defaultTimeoutHeight, 0, ibctesting.MockPacketData)
@@ -315,11 +468,10 @@ func (suite *KeeperTestSuite) TestVerifyPacketAcknowledgement() {
 				packet.GetDestPort(), packet.GetDestChannel(), packet.GetSequence(), ack.Acknowledgement(),
 			)
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err)
 			} else {
 				suite.Require().Error(err)
-				suite.ErrorIs(err, tc.expErr)
 			}
 		})
 	}
@@ -340,24 +492,29 @@ func (suite *KeeperTestSuite) TestVerifyPacketReceiptAbsence() {
 	cases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
-		{"verification success", func() {}, nil},
+		{"verification success", func() {}, true},
 		{"verification success: delay period passed", func() {
 			delayTimePeriod = uint64(1 * time.Second.Nanoseconds())
-		}, nil},
+		}, true},
 		{"delay time period has not passed", func() {
 			delayTimePeriod = uint64(1 * time.Hour.Nanoseconds())
-		}, errorsmod.Wrap(ibctm.ErrDelayPeriodNotPassed, "failed packet commitment verification for client (07-tendermint-0): cannot verify packet until time: 1577926940000000000, current time: 1577923345000000000")},
+		}, false},
 		{"delay block period has not passed", func() {
 			// make timePerBlock 1 nanosecond so that block delay is not passed.
 			// must also set a non-zero time delay to ensure block delay is enforced.
 			delayTimePeriod = uint64(1 * time.Second.Nanoseconds())
 			timePerBlock = 1
-		}, errorsmod.Wrap(ibctm.ErrDelayPeriodNotPassed, "failed packet commitment verification for client (07-tendermint-0): cannot verify packet until height: 1-1000000016, current height: 1-17")},
+		}, false},
+		{"client state not found - changed client ID", func() {
+			connection := path.EndpointA.GetConnection()
+			connection.ClientId = ibctesting.InvalidID
+			path.EndpointA.SetConnection(connection)
+		}, false},
 		{"consensus state not found - increased proof height", func() {
 			heightDiff = 5
-		}, errorsmod.Wrap(ibcerrors.ErrInvalidHeight, "failed packet commitment verification for client (07-tendermint-0): client state height < proof height ({1 17} < {1 22}), please ensure the client has been updated")},
+		}, false},
 		{"verification failed - acknowledgement was received", func() {
 			// increment receiving chain's (chainB) time by 2 hour to always pass receive
 			suite.coordinator.IncrementTimeBy(time.Hour * 2)
@@ -365,13 +522,12 @@ func (suite *KeeperTestSuite) TestVerifyPacketReceiptAbsence() {
 
 			err := path.EndpointB.RecvPacket(packet)
 			suite.Require().NoError(err)
-		}, errorsmod.Wrap(commitmenttypes.ErrInvalidProof, "failed packet commitment verification for client (07-tendermint-0): failed to verify membership proof at index 0: provided value doesn't match proof")},
+		}, false},
 		{"client status is not active - client is expired", func() {
-			clientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-			suite.Require().True(ok)
+			clientState := path.EndpointA.GetClientState().(*ibctm.ClientState)
 			clientState.FrozenHeight = clienttypes.NewHeight(0, 1)
 			path.EndpointA.SetClientState(clientState)
-		}, errorsmod.Wrap(clienttypes.ErrClientNotActive, "client (07-tendermint-0) status is Frozen")},
+		}, false},
 	}
 
 	for _, tc := range cases {
@@ -381,7 +537,7 @@ func (suite *KeeperTestSuite) TestVerifyPacketReceiptAbsence() {
 			suite.SetupTest() // reset
 
 			path = ibctesting.NewPath(suite.chainA, suite.chainB)
-			path.Setup()
+			suite.coordinator.Setup(path)
 
 			// send, only receive in malleate if applicable
 			sequence, err := path.EndpointA.SendPacket(defaultTimeoutHeight, 0, ibctesting.MockPacketData)
@@ -397,8 +553,7 @@ func (suite *KeeperTestSuite) TestVerifyPacketReceiptAbsence() {
 			connection := path.EndpointA.GetConnection()
 			connection.DelayPeriod = delayTimePeriod
 
-			clientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-			suite.Require().True(ok)
+			clientState := path.EndpointA.GetClientState().(*ibctm.ClientState)
 			if clientState.FrozenHeight.IsZero() {
 				// need to update height to prove absence or receipt
 				suite.coordinator.CommitBlock(suite.chainA, suite.chainB)
@@ -419,11 +574,10 @@ func (suite *KeeperTestSuite) TestVerifyPacketReceiptAbsence() {
 				packet.GetDestPort(), packet.GetDestChannel(), packet.GetSequence(),
 			)
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err)
 			} else {
 				suite.Require().Error(err)
-				suite.Require().ErrorIs(err, tc.expErr)
 			}
 		})
 	}
@@ -444,33 +598,37 @@ func (suite *KeeperTestSuite) TestVerifyNextSequenceRecv() {
 	cases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
-		{"verification success", func() {}, nil},
+		{"verification success", func() {}, true},
 		{"verification success: delay period passed", func() {
 			delayTimePeriod = uint64(1 * time.Second.Nanoseconds())
-		}, nil},
+		}, true},
 		{"delay time period has not passed", func() {
 			delayTimePeriod = uint64(1 * time.Hour.Nanoseconds())
-		}, errorsmod.Wrap(ibctm.ErrDelayPeriodNotPassed, "failed packet commitment verification for client (07-tendermint-0): cannot verify packet until time: 1577926940000000000, current time: 1577923345000000000")},
+		}, false},
 		{"delay block period has not passed", func() {
 			// make timePerBlock 1 nanosecond so that block delay is not passed.
 			// must also set a non-zero time delay to ensure block delay is enforced.
 			delayTimePeriod = uint64(1 * time.Second.Nanoseconds())
 			timePerBlock = 1
-		}, errorsmod.Wrap(ibctm.ErrDelayPeriodNotPassed, "failed packet commitment verification for client (07-tendermint-0): cannot verify packet until height: 1-1000000016, current height: 1-17")},
+		}, false},
+		{"client state not found- changed client ID", func() {
+			connection := path.EndpointA.GetConnection()
+			connection.ClientId = ibctesting.InvalidID
+			path.EndpointA.SetConnection(connection)
+		}, false},
 		{"consensus state not found - increased proof height", func() {
 			heightDiff = 5
-		}, errorsmod.Wrap(ibcerrors.ErrInvalidHeight, "failed packet commitment verification for client (07-tendermint-0): client state height < proof height ({1 17} < {1 22}), please ensure the client has been updated")},
+		}, false},
 		{"verification failed - wrong expected next seq recv", func() {
 			offsetSeq = 1
-		}, errorsmod.Wrap(commitmenttypes.ErrInvalidProof, "failed packet commitment verification for client (07-tendermint-0): failed to verify membership proof at index 0: provided value doesn't match proof")},
+		}, false},
 		{"client status is not active - client is expired", func() {
-			clientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-			suite.Require().True(ok)
+			clientState := path.EndpointA.GetClientState().(*ibctm.ClientState)
 			clientState.FrozenHeight = clienttypes.NewHeight(0, 1)
 			path.EndpointA.SetClientState(clientState)
-		}, errorsmod.Wrap(clienttypes.ErrClientNotActive, "client (07-tendermint-0) status is Frozen")},
+		}, false},
 	}
 
 	for _, tc := range cases {
@@ -480,7 +638,7 @@ func (suite *KeeperTestSuite) TestVerifyNextSequenceRecv() {
 			suite.SetupTest() // reset
 
 			path = ibctesting.NewPath(suite.chainA, suite.chainB)
-			path.Setup()
+			suite.coordinator.Setup(path)
 
 			// send and receive packet
 			sequence, err := path.EndpointA.SendPacket(defaultTimeoutHeight, 0, ibctesting.MockPacketData)
@@ -515,11 +673,10 @@ func (suite *KeeperTestSuite) TestVerifyNextSequenceRecv() {
 				packet.GetDestPort(), packet.GetDestChannel(), packet.GetSequence()+offsetSeq,
 			)
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err)
 			} else {
 				suite.Require().Error(err)
-				suite.Require().ErrorIs(err, tc.expErr)
 			}
 		})
 	}

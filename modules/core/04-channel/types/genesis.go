@@ -4,10 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	errorsmod "cosmossdk.io/errors"
-
-	host "github.com/cosmos/ibc-go/v10/modules/core/24-host"
-	ibcerrors "github.com/cosmos/ibc-go/v10/modules/core/errors"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
 )
 
 // NewPacketState creates a new PacketState instance.
@@ -52,7 +49,6 @@ func NewGenesisState(
 	return GenesisState{
 		Channels:            channels,
 		Acknowledgements:    acks,
-		Receipts:            receipts,
 		Commitments:         commitments,
 		SendSequences:       sendSeqs,
 		RecvSequences:       recvSeqs,
@@ -79,7 +75,7 @@ func DefaultGenesisState() GenesisState {
 // failure.
 func (gs GenesisState) Validate() error {
 	// keep track of the max sequence to ensure it is less than
-	// the next sequence used in creating connection identifiers.
+	// the next sequence used in creating connection identifers.
 	var maxSequence uint64
 
 	for i, channel := range gs.Channels {
@@ -98,36 +94,36 @@ func (gs GenesisState) Validate() error {
 	}
 
 	if maxSequence != 0 && maxSequence >= gs.NextChannelSequence {
-		return errorsmod.Wrapf(ibcerrors.ErrInvalidSequence, "next channel sequence %d must be greater than maximum sequence used in channel identifier %d", gs.NextChannelSequence, maxSequence)
+		return fmt.Errorf("next channel sequence %d must be greater than maximum sequence used in channel identifier %d", gs.NextChannelSequence, maxSequence)
 	}
 
 	for i, ack := range gs.Acknowledgements {
 		if err := ack.Validate(); err != nil {
-			return errorsmod.Wrapf(ErrInvalidAcknowledgement, "%v ack index %d: %s", ack, i, err.Error())
+			return fmt.Errorf("invalid acknowledgement %v ack index %d: %w", ack, i, err)
 		}
 		if len(ack.Data) == 0 {
-			return errorsmod.Wrapf(ErrInvalidAcknowledgement, "%v ack index %d: data bytes cannot be empty", ack, i)
+			return fmt.Errorf("invalid acknowledgement %v ack index %d: data bytes cannot be empty", ack, i)
 		}
 	}
 
 	for i, receipt := range gs.Receipts {
 		if err := receipt.Validate(); err != nil {
-			return errorsmod.Wrapf(ErrInvalidAcknowledgement, "%v ack index %d: %s", receipt, i, err.Error())
+			return fmt.Errorf("invalid acknowledgement %v ack index %d: %w", receipt, i, err)
 		}
 	}
 
 	for i, commitment := range gs.Commitments {
 		if err := commitment.Validate(); err != nil {
-			return errorsmod.Wrapf(ErrInvalidCommitment, "%v index %d: %s", commitment, i, err.Error())
+			return fmt.Errorf("invalid commitment %v index %d: %w", commitment, i, err)
 		}
 		if len(commitment.Data) == 0 {
-			return errorsmod.Wrapf(ErrInvalidAcknowledgement, "%v ack index %d: data bytes cannot be empty", commitment, i)
+			return fmt.Errorf("invalid acknowledgement %v ack index %d: data bytes cannot be empty", commitment, i)
 		}
 	}
 
 	for i, ss := range gs.SendSequences {
 		if err := ss.Validate(); err != nil {
-			return errorsmod.Wrapf(ibcerrors.ErrInvalidSequence, "invalid send sequence %v index %d: %s", ss, i, err.Error())
+			return fmt.Errorf("invalid send sequence %v index %d: %w", ss, i, err)
 		}
 	}
 
@@ -139,7 +135,7 @@ func (gs GenesisState) Validate() error {
 
 	for i, as := range gs.AckSequences {
 		if err := as.Validate(); err != nil {
-			return errorsmod.Wrapf(ErrInvalidAcknowledgement, "sequence %v index %d: %s", as, i, err.Error())
+			return fmt.Errorf("invalid acknowledgement sequence %v index %d: %w", as, i, err)
 		}
 	}
 

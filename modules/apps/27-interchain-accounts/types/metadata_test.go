@@ -1,9 +1,8 @@
 package types_test
 
 import (
-	"github.com/cosmos/ibc-go/v10/modules/apps/27-interchain-accounts/types"
-	connectiontypes "github.com/cosmos/ibc-go/v10/modules/core/03-connection/types"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
+	"github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/types"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
 // use TestVersion as metadata being compared against
@@ -119,7 +118,7 @@ func (suite *TypesTestSuite) TestIsPreviousMetadataEqual() {
 			suite.SetupTest() // reset
 
 			path := ibctesting.NewPath(suite.chainA, suite.chainB)
-			path.SetupConnections()
+			suite.coordinator.SetupConnections(path)
 
 			expectedMetadata := types.NewMetadata(types.Version, ibctesting.FirstConnectionID, ibctesting.FirstConnectionID, TestOwnerAddress, types.EncodingProtobuf, types.TxTypeSDKMultiMsg)
 			metadata = expectedMetadata // default success case
@@ -143,12 +142,12 @@ func (suite *TypesTestSuite) TestValidateControllerMetadata() {
 	testCases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"success",
 			func() {},
-			nil,
+			true,
 		},
 		{
 			"success with empty account address",
@@ -162,7 +161,7 @@ func (suite *TypesTestSuite) TestValidateControllerMetadata() {
 					TxType:                 types.TxTypeSDKMultiMsg,
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"success with EncodingProto3JSON",
@@ -176,7 +175,7 @@ func (suite *TypesTestSuite) TestValidateControllerMetadata() {
 					TxType:                 types.TxTypeSDKMultiMsg,
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"unsupported encoding format",
@@ -190,7 +189,7 @@ func (suite *TypesTestSuite) TestValidateControllerMetadata() {
 					TxType:                 types.TxTypeSDKMultiMsg,
 				}
 			},
-			types.ErrInvalidCodec,
+			false,
 		},
 		{
 			"unsupported transaction type",
@@ -204,7 +203,7 @@ func (suite *TypesTestSuite) TestValidateControllerMetadata() {
 					TxType:                 "invalid-tx-type",
 				}
 			},
-			types.ErrUnknownDataType,
+			false,
 		},
 		{
 			"invalid controller connection",
@@ -218,7 +217,7 @@ func (suite *TypesTestSuite) TestValidateControllerMetadata() {
 					TxType:                 types.TxTypeSDKMultiMsg,
 				}
 			},
-			connectiontypes.ErrInvalidConnection,
+			false,
 		},
 		{
 			"invalid host connection",
@@ -232,7 +231,7 @@ func (suite *TypesTestSuite) TestValidateControllerMetadata() {
 					TxType:                 types.TxTypeSDKMultiMsg,
 				}
 			},
-			connectiontypes.ErrInvalidConnection,
+			false,
 		},
 		{
 			"invalid address",
@@ -246,7 +245,7 @@ func (suite *TypesTestSuite) TestValidateControllerMetadata() {
 					TxType:                 types.TxTypeSDKMultiMsg,
 				}
 			},
-			types.ErrInvalidAccountAddress,
+			false,
 		},
 		{
 			"invalid version",
@@ -260,7 +259,7 @@ func (suite *TypesTestSuite) TestValidateControllerMetadata() {
 					TxType:                 types.TxTypeSDKMultiMsg,
 				}
 			},
-			types.ErrInvalidVersion,
+			false,
 		},
 	}
 
@@ -270,7 +269,7 @@ func (suite *TypesTestSuite) TestValidateControllerMetadata() {
 			suite.SetupTest() // reset
 
 			path := ibctesting.NewPath(suite.chainA, suite.chainB)
-			path.SetupConnections()
+			suite.coordinator.SetupConnections(path)
 
 			metadata = types.NewMetadata(types.Version, ibctesting.FirstConnectionID, ibctesting.FirstConnectionID, TestOwnerAddress, types.EncodingProtobuf, types.TxTypeSDKMultiMsg)
 
@@ -283,11 +282,10 @@ func (suite *TypesTestSuite) TestValidateControllerMetadata() {
 				metadata,
 			)
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err, tc.name)
 			} else {
 				suite.Require().Error(err, tc.name)
-				suite.Require().ErrorIs(err, tc.expErr)
 			}
 		})
 	}
@@ -299,12 +297,12 @@ func (suite *TypesTestSuite) TestValidateHostMetadata() {
 	testCases := []struct {
 		name     string
 		malleate func()
-		expError error
+		expPass  bool
 	}{
 		{
 			"success",
 			func() {},
-			nil,
+			true,
 		},
 		{
 			"success with empty account address",
@@ -318,7 +316,7 @@ func (suite *TypesTestSuite) TestValidateHostMetadata() {
 					TxType:                 types.TxTypeSDKMultiMsg,
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"success with EncodingProto3JSON",
@@ -332,7 +330,7 @@ func (suite *TypesTestSuite) TestValidateHostMetadata() {
 					TxType:                 types.TxTypeSDKMultiMsg,
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"unsupported encoding format",
@@ -346,7 +344,7 @@ func (suite *TypesTestSuite) TestValidateHostMetadata() {
 					TxType:                 types.TxTypeSDKMultiMsg,
 				}
 			},
-			types.ErrInvalidCodec,
+			false,
 		},
 		{
 			"unsupported transaction type",
@@ -360,7 +358,7 @@ func (suite *TypesTestSuite) TestValidateHostMetadata() {
 					TxType:                 "invalid-tx-type",
 				}
 			},
-			types.ErrUnknownDataType,
+			false,
 		},
 		{
 			"invalid controller connection",
@@ -374,7 +372,7 @@ func (suite *TypesTestSuite) TestValidateHostMetadata() {
 					TxType:                 types.TxTypeSDKMultiMsg,
 				}
 			},
-			connectiontypes.ErrInvalidConnection,
+			false,
 		},
 		{
 			"invalid host connection",
@@ -388,7 +386,7 @@ func (suite *TypesTestSuite) TestValidateHostMetadata() {
 					TxType:                 types.TxTypeSDKMultiMsg,
 				}
 			},
-			connectiontypes.ErrInvalidConnection,
+			false,
 		},
 		{
 			"invalid address",
@@ -402,7 +400,7 @@ func (suite *TypesTestSuite) TestValidateHostMetadata() {
 					TxType:                 types.TxTypeSDKMultiMsg,
 				}
 			},
-			types.ErrInvalidAccountAddress,
+			false,
 		},
 		{
 			"invalid version",
@@ -416,7 +414,7 @@ func (suite *TypesTestSuite) TestValidateHostMetadata() {
 					TxType:                 types.TxTypeSDKMultiMsg,
 				}
 			},
-			types.ErrInvalidVersion,
+			false,
 		},
 	}
 
@@ -426,7 +424,7 @@ func (suite *TypesTestSuite) TestValidateHostMetadata() {
 			suite.SetupTest() // reset
 
 			path := ibctesting.NewPath(suite.chainA, suite.chainB)
-			path.SetupConnections()
+			suite.coordinator.SetupConnections(path)
 
 			metadata = types.NewMetadata(types.Version, ibctesting.FirstConnectionID, ibctesting.FirstConnectionID, TestOwnerAddress, types.EncodingProtobuf, types.TxTypeSDKMultiMsg)
 
@@ -439,10 +437,10 @@ func (suite *TypesTestSuite) TestValidateHostMetadata() {
 				metadata,
 			)
 
-			if tc.expError == nil {
+			if tc.expPass {
 				suite.Require().NoError(err, tc.name)
 			} else {
-				suite.Require().ErrorIs(err, tc.expError)
+				suite.Require().Error(err, tc.name)
 			}
 		})
 	}

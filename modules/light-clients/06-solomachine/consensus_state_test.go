@@ -1,11 +1,9 @@
 package solomachine_test
 
 import (
-	"errors"
-
-	"github.com/cosmos/ibc-go/v10/modules/core/exported"
-	solomachine "github.com/cosmos/ibc-go/v10/modules/light-clients/06-solomachine"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	solomachine "github.com/cosmos/ibc-go/v8/modules/light-clients/06-solomachine"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
 func (suite *SoloMachineTestSuite) TestConsensusState() {
@@ -22,12 +20,12 @@ func (suite *SoloMachineTestSuite) TestConsensusStateValidateBasic() {
 		testCases := []struct {
 			name           string
 			consensusState *solomachine.ConsensusState
-			expErr         error
+			expPass        bool
 		}{
 			{
 				"valid consensus state",
 				sm.ConsensusState(),
-				nil,
+				true,
 			},
 			{
 				"timestamp is zero",
@@ -36,7 +34,7 @@ func (suite *SoloMachineTestSuite) TestConsensusStateValidateBasic() {
 					Timestamp:   0,
 					Diversifier: sm.Diversifier,
 				},
-				errors.New("timestamp cannot be 0: invalid consensus state"),
+				false,
 			},
 			{
 				"diversifier is blank",
@@ -45,7 +43,7 @@ func (suite *SoloMachineTestSuite) TestConsensusStateValidateBasic() {
 					Timestamp:   sm.Time,
 					Diversifier: " ",
 				},
-				errors.New("diversifier cannot contain only spaces: invalid consensus state"),
+				false,
 			},
 			{
 				"pubkey is nil",
@@ -54,7 +52,7 @@ func (suite *SoloMachineTestSuite) TestConsensusStateValidateBasic() {
 					Diversifier: sm.Diversifier,
 					PublicKey:   nil,
 				},
-				errors.New("public key cannot be empty: invalid consensus state"),
+				false,
 			},
 		}
 
@@ -64,11 +62,10 @@ func (suite *SoloMachineTestSuite) TestConsensusStateValidateBasic() {
 			suite.Run(tc.name, func() {
 				err := tc.consensusState.ValidateBasic()
 
-				if tc.expErr == nil {
+				if tc.expPass {
 					suite.Require().NoError(err)
 				} else {
 					suite.Require().Error(err)
-					suite.Require().ErrorContains(err, tc.expErr.Error())
 				}
 			})
 		}

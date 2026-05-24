@@ -1,28 +1,25 @@
 package types_test
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/cosmos/ibc-go/v10/modules/core/03-connection/types"
-	commitmenttypes "github.com/cosmos/ibc-go/v10/modules/core/23-commitment/types"
-	host "github.com/cosmos/ibc-go/v10/modules/core/24-host"
-	"github.com/cosmos/ibc-go/v10/modules/core/exported"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
+	"github.com/cosmos/ibc-go/v8/modules/core/03-connection/types"
+	commitmenttypes "github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
 func TestValidateGenesis(t *testing.T) {
 	testCases := []struct {
 		name     string
 		genState types.GenesisState
-		expError error
+		expPass  bool
 	}{
 		{
 			name:     "default",
 			genState: types.DefaultGenesisState(),
-			expError: nil,
+			expPass:  true,
 		},
 		{
 			name: "valid genesis",
@@ -36,7 +33,7 @@ func TestValidateGenesis(t *testing.T) {
 				0,
 				types.DefaultParams(),
 			),
-			expError: nil,
+			expPass: true,
 		},
 		{
 			name: "invalid connection",
@@ -50,7 +47,7 @@ func TestValidateGenesis(t *testing.T) {
 				0,
 				types.DefaultParams(),
 			),
-			expError: host.ErrInvalidID,
+			expPass: false,
 		},
 		{
 			name: "invalid client id",
@@ -64,7 +61,7 @@ func TestValidateGenesis(t *testing.T) {
 				0,
 				types.DefaultParams(),
 			),
-			expError: host.ErrInvalidID,
+			expPass: false,
 		},
 		{
 			name: "invalid path",
@@ -78,7 +75,7 @@ func TestValidateGenesis(t *testing.T) {
 				0,
 				types.DefaultParams(),
 			),
-			expError: host.ErrInvalidID,
+			expPass: false,
 		},
 		{
 			name: "invalid connection identifier",
@@ -92,21 +89,7 @@ func TestValidateGenesis(t *testing.T) {
 				0,
 				types.DefaultParams(),
 			),
-			expError: host.ErrInvalidID,
-		},
-		{
-			name: "localhost connection identifier",
-			genState: types.NewGenesisState(
-				[]types.IdentifiedConnection{
-					types.NewIdentifiedConnection(exported.LocalhostConnectionID, types.NewConnectionEnd(types.INIT, clientID, types.Counterparty{clientID2, connectionID2, commitmenttypes.NewMerklePrefix([]byte("prefix"))}, []*types.Version{ibctesting.ConnectionVersion}, 500)),
-				},
-				[]types.ConnectionPaths{
-					{clientID, []string{connectionID}},
-				},
-				0,
-				types.DefaultParams(),
-			),
-			expError: nil,
+			expPass: false,
 		},
 		{
 			name: "next connection sequence is not greater than maximum connection identifier sequence provided",
@@ -120,7 +103,7 @@ func TestValidateGenesis(t *testing.T) {
 				0,
 				types.DefaultParams(),
 			),
-			expError: errors.New("next connection sequence 0 must be greater than maximum sequence used in connection identifier 10"),
+			expPass: false,
 		},
 		{
 			name: "invalid params",
@@ -134,17 +117,17 @@ func TestValidateGenesis(t *testing.T) {
 				0,
 				types.Params{},
 			),
-			expError: errors.New("MaxExpectedTimePerBlock cannot be zero"),
+			expPass: false,
 		},
 	}
 
 	for _, tc := range testCases {
 		tc := tc
 		err := tc.genState.Validate()
-		if tc.expError == nil {
+		if tc.expPass {
 			require.NoError(t, err, tc.name)
 		} else {
-			require.ErrorContains(t, err, tc.expError.Error())
+			require.Error(t, err, tc.name)
 		}
 	}
 }

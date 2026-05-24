@@ -1,15 +1,13 @@
 package types_test
 
 import (
-	"errors"
 	"strings"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	moduletestutil "github.com/cosmos/cosmos-sdk/types/module/testutil"
 
-	"github.com/cosmos/ibc-go/v10/modules/apps/transfer"
-	"github.com/cosmos/ibc-go/v10/modules/apps/transfer/types"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
+	"github.com/cosmos/ibc-go/v8/modules/apps/transfer"
+	"github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
 )
 
 // TestMustMarshalProtoJSON tests that the memo field is only emitted (marshalled) if it is populated
@@ -32,27 +30,27 @@ func (suite *TypesTestSuite) TestCodecTypeRegistration() {
 	testCases := []struct {
 		name    string
 		typeURL string
-		expErr  error
+		expPass bool
 	}{
 		{
 			"success: MsgTransfer",
 			sdk.MsgTypeURL(&types.MsgTransfer{}),
-			nil,
+			true,
 		},
 		{
 			"success: MsgUpdateParams",
 			sdk.MsgTypeURL(&types.MsgUpdateParams{}),
-			nil,
+			true,
 		},
 		{
 			"success: TransferAuthorization",
 			sdk.MsgTypeURL(&types.TransferAuthorization{}),
-			nil,
+			true,
 		},
 		{
 			"type not registered on codec",
 			"ibc.invalid.MsgTypeURL",
-			errors.New("unable to resolve type URL"),
+			false,
 		},
 	}
 
@@ -63,12 +61,12 @@ func (suite *TypesTestSuite) TestCodecTypeRegistration() {
 			encodingCfg := moduletestutil.MakeTestEncodingConfig(transfer.AppModuleBasic{})
 			msg, err := encodingCfg.Codec.InterfaceRegistry().Resolve(tc.typeURL)
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NotNil(msg)
 				suite.Require().NoError(err)
 			} else {
 				suite.Require().Nil(msg)
-				ibctesting.RequireErrorIsOrContains(suite.T(), err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}

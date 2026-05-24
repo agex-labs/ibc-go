@@ -3,19 +3,15 @@ package types
 import (
 	"fmt"
 
-	ibcexported "github.com/cosmos/ibc-go/v10/modules/core/exported"
+	ibcexported "github.com/cosmos/ibc-go/v8/modules/core/exported"
 )
 
 // IBC channel events
 const (
-	AttributeKeyConnectionID   = "connection_id"
-	AttributeKeyPortID         = "port_id"
-	AttributeKeyChannelID      = "channel_id"
-	AttributeKeyChannelState   = "channel_state"
-	AttributeKeyVersion        = "version"
-	AttributeKeyConnectionHops = "connection_hops"
-	AttributeKeyOrdering       = "ordering"
-
+	AttributeKeyConnectionID       = "connection_id"
+	AttributeKeyPortID             = "port_id"
+	AttributeKeyChannelID          = "channel_id"
+	AttributeVersion               = "version"
 	AttributeCounterpartyPortID    = "counterparty_port_id"
 	AttributeCounterpartyChannelID = "counterparty_channel_id"
 
@@ -24,6 +20,11 @@ const (
 	EventTypeWriteAck          = "write_acknowledgement"
 	EventTypeAcknowledgePacket = "acknowledge_packet"
 	EventTypeTimeoutPacket     = "timeout_packet"
+
+	// Deprecated: in favor of AttributeKeyDataHex
+	AttributeKeyData = "packet_data"
+	// Deprecated: in favor of AttributeKeyAckHex
+	AttributeKeyAck = "packet_ack"
 
 	AttributeKeyDataHex          = "packet_data_hex"
 	AttributeKeyAckHex           = "packet_ack_hex"

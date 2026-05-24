@@ -11,12 +11,12 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/cometbft/cometbft/light"
-	cmttypes "github.com/cometbft/cometbft/types"
+	tmtypes "github.com/cometbft/cometbft/types"
 
-	clienttypes "github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
-	commitmenttypes "github.com/cosmos/ibc-go/v10/modules/core/23-commitment/types"
-	host "github.com/cosmos/ibc-go/v10/modules/core/24-host"
-	"github.com/cosmos/ibc-go/v10/modules/core/exported"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	commitmenttypes "github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
 )
 
 // VerifyClientMessage checks if the clientMessage is of type Header or Misbehaviour and verifies the message
@@ -68,17 +68,17 @@ func (cs *ClientState) verifyHeader(
 		)
 	}
 
-	tmTrustedValidators, err := cmttypes.ValidatorSetFromProto(header.TrustedValidators)
+	tmTrustedValidators, err := tmtypes.ValidatorSetFromProto(header.TrustedValidators)
 	if err != nil {
 		return errorsmod.Wrap(err, "trusted validator set in not tendermint validator set type")
 	}
 
-	tmSignedHeader, err := cmttypes.SignedHeaderFromProto(header.SignedHeader)
+	tmSignedHeader, err := tmtypes.SignedHeaderFromProto(header.SignedHeader)
 	if err != nil {
 		return errorsmod.Wrap(err, "signed header in not tendermint signed header type")
 	}
 
-	tmValidatorSet, err := cmttypes.ValidatorSetFromProto(header.ValidatorSet)
+	tmValidatorSet, err := tmtypes.ValidatorSetFromProto(header.ValidatorSet)
 	if err != nil {
 		return errorsmod.Wrap(err, "validator set in not tendermint validator set type")
 	}
@@ -94,13 +94,13 @@ func (cs *ClientState) verifyHeader(
 	// Construct a trusted header using the fields in consensus state
 	// Only Height, Time, and NextValidatorsHash are necessary for verification
 	// NOTE: updates must be within the same revision
-	trustedHeader := cmttypes.Header{
+	trustedHeader := tmtypes.Header{
 		ChainID:            cs.GetChainID(),
 		Height:             int64(header.TrustedHeight.RevisionHeight),
 		Time:               consState.Timestamp,
 		NextValidatorsHash: consState.NextValidatorsHash,
 	}
-	signedHeader := cmttypes.SignedHeader{
+	signedHeader := tmtypes.SignedHeader{
 		Header: &trustedHeader,
 	}
 
@@ -131,19 +131,13 @@ func (cs *ClientState) verifyHeader(
 // UpdateState must only be used to update within a single revision, thus header revision number and trusted height's revision
 // number must be the same. To update to a new revision, use a separate upgrade path
 // UpdateState will prune the oldest consensus state if it is expired.
-// If the provided clientMsg is not of type of Header then the handler will noop and empty slice is returned.
 func (cs ClientState) UpdateState(ctx sdk.Context, cdc codec.BinaryCodec, clientStore storetypes.KVStore, clientMsg exported.ClientMessage) []exported.Height {
 	header, ok := clientMsg.(*Header)
 	if !ok {
-		// clientMsg is invalid Misbehaviour, no update necessary
-		return []exported.Height{}
+		panic(fmt.Errorf("expected type %T, got %T", &Header{}, clientMsg))
 	}
 
-	// performance: do not prune in checkTx
-	// simulation must prune for accurate gas estimation
-	if (!ctx.IsCheckTx() && !ctx.IsReCheckTx()) || ctx.ExecMode() == sdk.ExecModeSimulate {
-		cs.pruneOldestConsensusState(ctx, cdc, clientStore)
-	}
+	cs.pruneOldestConsensusState(ctx, cdc, clientStore)
 
 	// check for duplicate update
 	if _, found := GetConsensusState(clientStore, cdc, header.GetHeight()); found {
@@ -151,10 +145,7 @@ func (cs ClientState) UpdateState(ctx sdk.Context, cdc codec.BinaryCodec, client
 		return []exported.Height{header.GetHeight()}
 	}
 
-	height, ok := header.GetHeight().(clienttypes.Height)
-	if !ok {
-		panic(fmt.Errorf("cannot convert %T to %T", header.GetHeight(), &clienttypes.Height{}))
-	}
+	height := header.GetHeight().(clienttypes.Height)
 	if height.GT(cs.LatestHeight) {
 		cs.LatestHeight = height
 	}
@@ -165,7 +156,7 @@ func (cs ClientState) UpdateState(ctx sdk.Context, cdc codec.BinaryCodec, client
 		NextValidatorsHash: header.Header.NextValidatorsHash,
 	}
 
-	// set client state, consensus state and associated metadata
+	// set client state, consensus state and asssociated metadata
 	setClientState(clientStore, cdc, &cs)
 	setConsensusState(clientStore, cdc, consensusState, header.GetHeight())
 	setConsensusMetadata(ctx, clientStore, header.GetHeight())
@@ -216,7 +207,7 @@ func (cs ClientState) UpdateStateOnMisbehaviour(ctx sdk.Context, cdc codec.Binar
 
 // checkTrustedHeader checks that consensus state matches trusted fields of Header
 func checkTrustedHeader(header *Header, consState *ConsensusState) error {
-	tmTrustedValidators, err := cmttypes.ValidatorSetFromProto(header.TrustedValidators)
+	tmTrustedValidators, err := tmtypes.ValidatorSetFromProto(header.TrustedValidators)
 	if err != nil {
 		return errorsmod.Wrap(err, "trusted validator set in not tendermint validator set type")
 	}

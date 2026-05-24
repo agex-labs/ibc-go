@@ -12,8 +12,7 @@ import (
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types/v1beta1"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 
-	"github.com/cosmos/ibc-go/v10/modules/apps/27-interchain-accounts/types"
-	ibcerrors "github.com/cosmos/ibc-go/v10/modules/core/errors"
+	"github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/types"
 )
 
 // mockSdkMsg defines a mock struct, used for testing codec error scenarios
@@ -37,6 +36,11 @@ func (mockSdkMsg) ValidateBasic() error {
 	return nil
 }
 
+// GetSigners implements sdk.Msg
+func (mockSdkMsg) GetSigners() []sdk.AccAddress {
+	return []sdk.AccAddress{}
+}
+
 // TestSerializeAndDeserializeCosmosTx tests the SerializeCosmosTx and DeserializeCosmosTx functions
 // for all supported encoding types.
 //
@@ -53,7 +57,7 @@ func (suite *TypesTestSuite) TestSerializeAndDeserializeCosmosTx() {
 	testCases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"single msg",
@@ -66,7 +70,7 @@ func (suite *TypesTestSuite) TestSerializeAndDeserializeCosmosTx() {
 					},
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"multiple msgs, same types",
@@ -84,7 +88,7 @@ func (suite *TypesTestSuite) TestSerializeAndDeserializeCosmosTx() {
 					},
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"success: multiple msgs, different types",
@@ -102,7 +106,7 @@ func (suite *TypesTestSuite) TestSerializeAndDeserializeCosmosTx() {
 					},
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"success: msg with nested any",
@@ -122,7 +126,7 @@ func (suite *TypesTestSuite) TestSerializeAndDeserializeCosmosTx() {
 					},
 				}
 			},
-			nil,
+			true,
 		},
 		{
 			"success: msg with nested array of any",
@@ -170,14 +174,14 @@ func (suite *TypesTestSuite) TestSerializeAndDeserializeCosmosTx() {
 
 				msgs = []proto.Message{propMsg}
 			},
-			nil,
+			true,
 		},
 		{
 			"success: empty messages",
 			func() {
 				msgs = []proto.Message{}
 			},
-			nil,
+			true,
 		},
 		{
 			"failure: unregistered msg type",
@@ -189,7 +193,7 @@ func (suite *TypesTestSuite) TestSerializeAndDeserializeCosmosTx() {
 				expSerializeErrorStrings = []string{"NO_ERROR_EXPECTED", "cannot marshal CosmosTx with proto3 json"}
 				expDeserializeErrorStrings = []string{"cannot unmarshal CosmosTx with protobuf", "cannot unmarshal CosmosTx with proto3 json"}
 			},
-			ibcerrors.ErrInvalidType,
+			false,
 		},
 		{
 			"failure: multiple unregistered msg types",
@@ -203,7 +207,7 @@ func (suite *TypesTestSuite) TestSerializeAndDeserializeCosmosTx() {
 				expSerializeErrorStrings = []string{"NO_ERROR_EXPECTED", "cannot marshal CosmosTx with proto3 json"}
 				expDeserializeErrorStrings = []string{"cannot unmarshal CosmosTx with protobuf", "cannot unmarshal CosmosTx with proto3 json"}
 			},
-			ibcerrors.ErrInvalidType,
+			false,
 		},
 		{
 			"failure: nested unregistered msg",
@@ -223,7 +227,7 @@ func (suite *TypesTestSuite) TestSerializeAndDeserializeCosmosTx() {
 				expSerializeErrorStrings = []string{"NO_ERROR_EXPECTED", "cannot marshal CosmosTx with proto3 json"}
 				expDeserializeErrorStrings = []string{"cannot unmarshal CosmosTx with protobuf", "cannot unmarshal CosmosTx with proto3 json"}
 			},
-			ibcerrors.ErrInvalidType,
+			false,
 		},
 		{
 			"failure: nested array of unregistered msg",
@@ -248,7 +252,7 @@ func (suite *TypesTestSuite) TestSerializeAndDeserializeCosmosTx() {
 				expSerializeErrorStrings = []string{"NO_ERROR_EXPECTED", "cannot marshal CosmosTx with proto3 json"}
 				expDeserializeErrorStrings = []string{"cannot unmarshal CosmosTx with protobuf", "cannot unmarshal CosmosTx with proto3 json"}
 			},
-			ibcerrors.ErrInvalidType,
+			false,
 		},
 	}
 
@@ -259,9 +263,8 @@ func (suite *TypesTestSuite) TestSerializeAndDeserializeCosmosTx() {
 			suite.Run(tc.name, func() {
 				tc.malleate()
 
-				expPass := tc.expErr == nil
 				bz, err := types.SerializeCosmosTx(suite.chainA.Codec, msgs, encoding)
-				if encoding == types.EncodingProto3JSON && !expPass {
+				if encoding == types.EncodingProto3JSON && !tc.expPass {
 					suite.Require().Error(err, tc.name)
 					suite.Require().Contains(err.Error(), expSerializeErrorStrings[1], tc.name)
 				} else {
@@ -269,15 +272,14 @@ func (suite *TypesTestSuite) TestSerializeAndDeserializeCosmosTx() {
 				}
 
 				deserializedMsgs, err := types.DeserializeCosmosTx(suite.chainA.Codec, bz, encoding)
-				if expPass {
+				if tc.expPass {
 					suite.Require().NoError(err, tc.name)
 				} else {
 					suite.Require().Error(err, tc.name)
 					suite.Require().Contains(err.Error(), expDeserializeErrorStrings[i], tc.name)
-					suite.Require().ErrorIs(err, tc.expErr)
 				}
 
-				if expPass {
+				if tc.expPass {
 					for i, msg := range msgs {
 						// We're using proto.CompactTextString() for comparison instead of suite.Require().Equal() or proto.Equal()
 						// for two main reasons:
@@ -412,7 +414,7 @@ func (suite *TypesTestSuite) TestJSONDeserializeCosmosTx() {
 			[]proto.Message{
 				&mockSdkMsg{},
 			},
-			ibcerrors.ErrInvalidType,
+			types.ErrUnknownDataType,
 		},
 		{
 			"failure: multiple unregistered msg types",
@@ -422,13 +424,13 @@ func (suite *TypesTestSuite) TestJSONDeserializeCosmosTx() {
 				&mockSdkMsg{},
 				&mockSdkMsg{},
 			},
-			ibcerrors.ErrInvalidType,
+			types.ErrUnknownDataType,
 		},
 		{
 			"failure: empty bytes",
 			[]byte{},
 			nil,
-			ibcerrors.ErrInvalidType,
+			types.ErrUnknownDataType,
 		},
 	}
 

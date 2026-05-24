@@ -10,9 +10,9 @@ import (
 	"github.com/cosmos/cosmos-sdk/client/flags"
 	"github.com/cosmos/cosmos-sdk/version"
 
-	"github.com/cosmos/ibc-go/v10/modules/core/04-channel/client/utils"
-	"github.com/cosmos/ibc-go/v10/modules/core/04-channel/types"
-	ibcexported "github.com/cosmos/ibc-go/v10/modules/core/exported"
+	"github.com/cosmos/ibc-go/v8/modules/core/04-channel/client/utils"
+	"github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+	ibcexported "github.com/cosmos/ibc-go/v8/modules/core/exported"
 )
 
 const (
@@ -20,7 +20,7 @@ const (
 )
 
 // GetCmdQueryChannels defines the command to query all the channels ends
-// that this chain maintains.
+// that this chain mantains.
 func GetCmdQueryChannels() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "channels",

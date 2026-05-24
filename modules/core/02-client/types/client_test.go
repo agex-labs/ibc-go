@@ -1,13 +1,12 @@
 package types_test
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
+	"github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
 func (suite *TypesTestSuite) TestMarshalConsensusStateWithHeight() {
@@ -26,14 +25,12 @@ func (suite *TypesTestSuite) TestMarshalConsensusStateWithHeight() {
 		{
 			"tendermint client", func() {
 				path := ibctesting.NewPath(suite.chainA, suite.chainB)
-				path.SetupClients()
-
-				latestHeight, ok := path.EndpointA.GetClientLatestHeight().(types.Height)
-				suite.Require().True(ok)
-				consensusState, ok := suite.chainA.GetConsensusState(path.EndpointA.ClientID, latestHeight)
+				suite.coordinator.SetupClients(path)
+				clientState := suite.chainA.GetClientState(path.EndpointA.ClientID)
+				consensusState, ok := suite.chainA.GetConsensusState(path.EndpointA.ClientID, clientState.GetLatestHeight())
 				suite.Require().True(ok)
 
-				cswh = types.NewConsensusStateWithHeight(latestHeight, consensusState)
+				cswh = types.NewConsensusStateWithHeight(clientState.GetLatestHeight().(types.Height), consensusState)
 			},
 		},
 	}
@@ -64,15 +61,15 @@ func TestValidateClientType(t *testing.T) {
 	testCases := []struct {
 		name       string
 		clientType string
-		expError   error
+		expPass    bool
 	}{
-		{"valid", "tendermint", nil},
-		{"valid solomachine", "solomachine-v1", nil},
-		{"too large", "tenderminttenderminttenderminttenderminttendermintt", errors.New("client type results in largest client identifier being invalid")},
-		{"too short", "t", errors.New("client type results in smallest client identifier being invalid")},
-		{"blank id", "               ", errors.New("client type cannot be blank")},
-		{"empty id", "", errors.New("client type cannot be blank")},
-		{"ends with dash", "tendermint-", errors.New("invalid client type")},
+		{"valid", "tendermint", true},
+		{"valid solomachine", "solomachine-v1", true},
+		{"too large", "tenderminttenderminttenderminttenderminttendermintt", false},
+		{"too short", "t", false},
+		{"blank id", "               ", false},
+		{"empty id", "", false},
+		{"ends with dash", "tendermint-", false},
 	}
 
 	for _, tc := range testCases {
@@ -80,10 +77,10 @@ func TestValidateClientType(t *testing.T) {
 
 		err := types.ValidateClientType(tc.clientType)
 
-		if tc.expError == nil {
+		if tc.expPass {
 			require.NoError(t, err, tc.name)
 		} else {
-			require.ErrorContains(t, err, tc.expError.Error())
+			require.Error(t, err, tc.name)
 		}
 	}
 }

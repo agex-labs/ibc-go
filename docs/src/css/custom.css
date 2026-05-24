@@ -1,5 +1,5 @@
 /*
-  Slightly modified version of https://github.com/ignite/cli/blob/develop/docs/src/css/custom.css
+  Slighlty modified version of https://github.com/ignite/cli/blob/develop/docs/src/css/custom.css
 */
 
 @import "tailwindcss/base";
@@ -7,12 +7,6 @@
 @import "./base.css";
 @import "tailwindcss/components";
 @import "tailwindcss/utilities";
-
-/* Github Style Themed Images */
-[data-theme='light'] img[src$='#gh-dark-mode-only'],
-[data-theme='dark'] img[src$='#gh-light-mode-only'] {
-  display: none;
-}
 
 /* You can override the default Infima variables here. */
 :root {
@@ -123,7 +117,7 @@ html {
       }
     }
     &__items--right > :last-child {
-      @apply right-9.5;
+      @apply right-8.5;
     }
   }
   &[data-theme="dark"] .navbar__item {
@@ -227,12 +221,6 @@ html {
       content: ">";
       @apply bg-none;
     }
-  }
-  .breadcrumbs__link {
-    color: black !important;
-  }
-  &[data-theme="dark"] .breadcrumbs__link {
-    color: white !important;
   }
   .theme-doc-breadcrumbs {
     @media (min-width: 997px) {
@@ -377,23 +365,6 @@ html {
       -0.1px 0 0 var(--ifm-font-color-base),
       0.1px 0 0 var(--ifm-font-color-base), 0 0.1px 0 var(--ifm-font-color-base),
       0 -0.1px 0 var(--ifm-font-color-base);
-  }
-
-  /* CODE BLOCK */
-  .code-block-minus-diff-line {
-    background-color: #ff000020;
-    display: block;
-    margin: 0 calc(-1 * var(--ifm-pre-padding));
-    padding: 0 var(--ifm-pre-padding);
-    border-left: 3px solid #ff000080;
-  }
-  
-  .code-block-plus-diff-line {
-    background-color: #00ff0020;
-    display: block;
-    margin: 0 calc(-1 * var(--ifm-pre-padding));
-    padding: 0 var(--ifm-pre-padding);
-    border-left: 3px solid #00ff0080;
   }
 
   /* RELATED ARTICLES */

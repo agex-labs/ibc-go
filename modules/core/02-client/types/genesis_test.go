@@ -1,18 +1,18 @@
 package types_test
 
 import (
-	"errors"
 	"time"
 
-	cmttypes "github.com/cometbft/cometbft/types"
+	tmtypes "github.com/cometbft/cometbft/types"
 
-	client "github.com/cosmos/ibc-go/v10/modules/core/02-client"
-	"github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
-	commitmenttypes "github.com/cosmos/ibc-go/v10/modules/core/23-commitment/types"
-	"github.com/cosmos/ibc-go/v10/modules/core/exported"
-	solomachine "github.com/cosmos/ibc-go/v10/modules/light-clients/06-solomachine"
-	ibctm "github.com/cosmos/ibc-go/v10/modules/light-clients/07-tendermint"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
+	client "github.com/cosmos/ibc-go/v8/modules/core/02-client"
+	"github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	commitmenttypes "github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	solomachine "github.com/cosmos/ibc-go/v8/modules/light-clients/06-solomachine"
+	ibctm "github.com/cosmos/ibc-go/v8/modules/light-clients/07-tendermint"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
+	ibctestingmock "github.com/cosmos/ibc-go/v8/testing/mock"
 )
 
 const (
@@ -29,7 +29,7 @@ var clientHeight = types.NewHeight(1, 10)
 func (suite *TypesTestSuite) TestMarshalGenesisState() {
 	cdc := suite.chainA.App.AppCodec()
 	path := ibctesting.NewPath(suite.chainA, suite.chainB)
-	path.Setup()
+	suite.coordinator.Setup(path)
 	err := path.EndpointA.UpdateClient()
 	suite.Require().NoError(err)
 
@@ -45,16 +45,16 @@ func (suite *TypesTestSuite) TestMarshalGenesisState() {
 }
 
 func (suite *TypesTestSuite) TestValidateGenesis() {
-	privVal := cmttypes.NewMockPV()
+	privVal := ibctestingmock.NewPV()
 	pubKey, err := privVal.GetPubKey()
 	suite.Require().NoError(err)
 
 	now := time.Now().UTC()
 
-	val := cmttypes.NewValidator(pubKey, 10)
-	valSet := cmttypes.NewValidatorSet([]*cmttypes.Validator{val})
+	val := tmtypes.NewValidator(pubKey, 10)
+	valSet := tmtypes.NewValidatorSet([]*tmtypes.Validator{val})
 
-	signers := make(map[string]cmttypes.PrivValidator)
+	signers := make(map[string]tmtypes.PrivValidator)
 	signers[val.Address.String()] = privVal
 
 	heightMinus1 := types.NewHeight(1, height-1)
@@ -63,12 +63,12 @@ func (suite *TypesTestSuite) TestValidateGenesis() {
 	testCases := []struct {
 		name     string
 		genState types.GenesisState
-		expError error
+		expPass  bool
 	}{
 		{
 			name:     "default",
 			genState: types.DefaultGenesisState(),
-			expError: nil,
+			expPass:  true,
 		},
 		{
 			name: "valid custom genesis",
@@ -104,7 +104,7 @@ func (suite *TypesTestSuite) TestValidateGenesis() {
 				false,
 				2,
 			),
-			expError: nil,
+			expPass: true,
 		},
 		{
 			name: "invalid client type",
@@ -121,7 +121,7 @@ func (suite *TypesTestSuite) TestValidateGenesis() {
 				false,
 				0,
 			),
-			expError: errors.New("client state type 07-tendermint does not equal client type in client identifier 06-solomachine"),
+			expPass: false,
 		},
 		{
 			name: "invalid clientid",
@@ -149,7 +149,7 @@ func (suite *TypesTestSuite) TestValidateGenesis() {
 				false,
 				0,
 			),
-			expError: errors.New("client state type 07-tendermint does not equal client type in client identifier myclient"),
+			expPass: false,
 		},
 		{
 			name: "consensus state client id does not match client id in genesis clients",
@@ -177,7 +177,7 @@ func (suite *TypesTestSuite) TestValidateGenesis() {
 				false,
 				0,
 			),
-			expError: errors.New("consensus state in genesis has a client id 07-tendermint-1 that does not map to a genesis client"),
+			expPass: false,
 		},
 		{
 			name: "invalid consensus state height",
@@ -205,7 +205,7 @@ func (suite *TypesTestSuite) TestValidateGenesis() {
 				false,
 				0,
 			),
-			expError: errors.New("consensus state height cannot be zero"),
+			expPass: false,
 		},
 		{
 			name: "invalid consensus state",
@@ -233,7 +233,7 @@ func (suite *TypesTestSuite) TestValidateGenesis() {
 				false,
 				0,
 			),
-			expError: errors.New("invalid client consensus state timestamp"),
+			expPass: false,
 		},
 		{
 			name: "client in genesis clients is disallowed by params",
@@ -261,7 +261,7 @@ func (suite *TypesTestSuite) TestValidateGenesis() {
 				false,
 				0,
 			),
-			expError: errors.New("client type 07-tendermint not allowed by genesis params"),
+			expPass: false,
 		},
 		{
 			name: "metadata client-id does not match a genesis client",
@@ -297,7 +297,7 @@ func (suite *TypesTestSuite) TestValidateGenesis() {
 				false,
 				0,
 			),
-			expError: errors.New("metadata in genesis has a client id wrongclientid that does not map to a genesis client"),
+			expPass: false,
 		},
 		{
 			name: "invalid metadata",
@@ -333,7 +333,6 @@ func (suite *TypesTestSuite) TestValidateGenesis() {
 				false,
 				0,
 			),
-			expError: errors.New("invalid client metadata"),
 		},
 		{
 			name: "invalid params",
@@ -361,7 +360,7 @@ func (suite *TypesTestSuite) TestValidateGenesis() {
 				false,
 				0,
 			),
-			expError: errors.New("client type 0 cannot be blank"),
+			expPass: false,
 		},
 		{
 			name: "invalid param",
@@ -389,7 +388,7 @@ func (suite *TypesTestSuite) TestValidateGenesis() {
 				false,
 				0,
 			),
-			expError: errors.New("client type 0 cannot be blank"),
+			expPass: false,
 		},
 		{
 			name: "next sequence too small",
@@ -420,7 +419,7 @@ func (suite *TypesTestSuite) TestValidateGenesis() {
 				false,
 				0,
 			),
-			expError: errors.New("next client identifier sequence 0 must be greater than the maximum sequence used in the provided client identifiers 1"),
+			expPass: false,
 		},
 		{
 			name: "failed to parse client identifier in client state loop",
@@ -448,7 +447,7 @@ func (suite *TypesTestSuite) TestValidateGenesis() {
 				false,
 				5,
 			),
-			expError: errors.New("invalid client identifier my-client is not in format"),
+			expPass: false,
 		},
 		{
 			name: "consensus state different than client state type",
@@ -472,17 +471,17 @@ func (suite *TypesTestSuite) TestValidateGenesis() {
 				false,
 				5,
 			),
-			expError: errors.New("consensus state in genesis has a client id 07-tendermint-0 that does not map to a genesis client"),
+			expPass: false,
 		},
 	}
 
 	for _, tc := range testCases {
 		tc := tc
 		err := tc.genState.Validate()
-		if tc.expError == nil {
+		if tc.expPass {
 			suite.Require().NoError(err, tc.name)
 		} else {
-			suite.Require().ErrorContains(err, tc.expError.Error())
+			suite.Require().Error(err, tc.name)
 		}
 	}
 }

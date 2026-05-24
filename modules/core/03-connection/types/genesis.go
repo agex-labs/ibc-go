@@ -3,8 +3,7 @@ package types
 import (
 	"fmt"
 
-	host "github.com/cosmos/ibc-go/v10/modules/core/24-host"
-	"github.com/cosmos/ibc-go/v10/modules/core/exported"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
 )
 
 // NewConnectionPaths creates a ConnectionPaths instance.
@@ -42,18 +41,17 @@ func DefaultGenesisState() GenesisState {
 // failure.
 func (gs GenesisState) Validate() error {
 	// keep track of the max sequence to ensure it is less than
-	// the next sequence used in creating connection identifiers.
+	// the next sequence used in creating connection identifers.
 	var maxSequence uint64
 
 	for i, conn := range gs.Connections {
-		if conn.Id != exported.LocalhostConnectionID {
-			sequence, err := ParseConnectionSequence(conn.Id)
-			if err != nil {
-				return err
-			}
-			if sequence > maxSequence {
-				maxSequence = sequence
-			}
+		sequence, err := ParseConnectionSequence(conn.Id)
+		if err != nil {
+			return err
+		}
+
+		if sequence > maxSequence {
+			maxSequence = sequence
 		}
 
 		if err := conn.ValidateBasic(); err != nil {

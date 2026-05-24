@@ -1,21 +1,19 @@
 package tendermint_test
 
 import (
-	"errors"
 	"time"
 
 	storetypes "cosmossdk.io/store/types"
 
-	sdk "github.com/cosmos/cosmos-sdk/types"
+	tmtypes "github.com/cometbft/cometbft/types"
 
-	cmttypes "github.com/cometbft/cometbft/types"
-
-	clienttypes "github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
-	commitmenttypes "github.com/cosmos/ibc-go/v10/modules/core/23-commitment/types"
-	host "github.com/cosmos/ibc-go/v10/modules/core/24-host"
-	"github.com/cosmos/ibc-go/v10/modules/core/exported"
-	ibctm "github.com/cosmos/ibc-go/v10/modules/light-clients/07-tendermint"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	commitmenttypes "github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	ibctm "github.com/cosmos/ibc-go/v8/modules/light-clients/07-tendermint"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
+	ibctestingmock "github.com/cosmos/ibc-go/v8/testing/mock"
 )
 
 func (suite *TendermintTestSuite) TestVerifyHeader() {
@@ -25,39 +23,38 @@ func (suite *TendermintTestSuite) TestVerifyHeader() {
 	)
 
 	// Setup different validators and signers for testing different types of updates
-	altPrivVal := cmttypes.NewMockPV()
+	altPrivVal := ibctestingmock.NewPV()
 	altPubKey, err := altPrivVal.GetPubKey()
 	suite.Require().NoError(err)
 
 	revisionHeight := int64(height.RevisionHeight)
 
 	// create modified heights to use for test-cases
-	altVal := cmttypes.NewValidator(altPubKey, 100)
+	altVal := tmtypes.NewValidator(altPubKey, 100)
 	// Create alternative validator set with only altVal, invalid update (too much change in valSet)
-	altValSet := cmttypes.NewValidatorSet([]*cmttypes.Validator{altVal})
+	altValSet := tmtypes.NewValidatorSet([]*tmtypes.Validator{altVal})
 	altSigners := getAltSigners(altVal, altPrivVal)
 
 	testCases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			name:     "success",
 			malleate: func() {},
-			expErr:   nil,
+			expPass:  true,
 		},
 		{
 			name: "successful verify header for header with a previous height",
 			malleate: func() {
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				trustedHeight := path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
-				trustedVals, ok := suite.chainB.TrustedValidators[trustedHeight.RevisionHeight+1]
-				suite.Require().True(ok)
+				trustedVals, found := suite.chainB.GetValsAtHeight(int64(trustedHeight.RevisionHeight) + 1)
+				suite.Require().True(found)
 
-				// passing the ProposedHeader.Height as the block height as it will become a previous height once we commit N blocks
-				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.ProposedHeader.Height, trustedHeight, suite.chainB.ProposedHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
+				// passing the CurrentHeader.Height as the block height as it will become a previous height once we commit N blocks
+				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.CurrentHeader.Height, trustedHeight, suite.chainB.CurrentHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
 
 				// commit some blocks so that the created Header now has a previous height as the BlockHeight
 				suite.coordinator.CommitNBlocks(suite.chainB, 5)
@@ -65,113 +62,106 @@ func (suite *TendermintTestSuite) TestVerifyHeader() {
 				err = path.EndpointA.UpdateClient()
 				suite.Require().NoError(err)
 			},
-			expErr: nil,
+			expPass: true,
 		},
 		{
 			name: "successful verify header: header with future height and different validator set",
 			malleate: func() {
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				trustedHeight := path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
-				trustedVals, ok := suite.chainB.TrustedValidators[trustedHeight.RevisionHeight+1]
-				suite.Require().True(ok)
+				trustedVals, found := suite.chainB.GetValsAtHeight(int64(trustedHeight.RevisionHeight) + 1)
+				suite.Require().True(found)
 
 				// Create bothValSet with both suite validator and altVal
-				bothValSet := cmttypes.NewValidatorSet(append(suite.chainB.Vals.Validators, altVal))
+				bothValSet := tmtypes.NewValidatorSet(append(suite.chainB.Vals.Validators, altVal))
 				bothSigners := suite.chainB.Signers
 				bothSigners[altVal.Address.String()] = altPrivVal
 
-				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.ProposedHeader.Height+5, trustedHeight, suite.chainB.ProposedHeader.Time, bothValSet, suite.chainB.NextVals, trustedVals, bothSigners)
+				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.CurrentHeader.Height+5, trustedHeight, suite.chainB.CurrentHeader.Time, bothValSet, suite.chainB.NextVals, trustedVals, bothSigners)
 			},
-			expErr: nil,
+			expPass: true,
 		},
 		{
 			name: "successful verify header: header with next height and different validator set",
 			malleate: func() {
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				trustedHeight := path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
-				trustedVals, ok := suite.chainB.TrustedValidators[trustedHeight.RevisionHeight+1]
-				suite.Require().True(ok)
+				trustedVals, found := suite.chainB.GetValsAtHeight(int64(trustedHeight.RevisionHeight) + 1)
+				suite.Require().True(found)
 
 				// Create bothValSet with both suite validator and altVal
-				bothValSet := cmttypes.NewValidatorSet(append(suite.chainB.Vals.Validators, altVal))
+				bothValSet := tmtypes.NewValidatorSet(append(suite.chainB.Vals.Validators, altVal))
 				bothSigners := suite.chainB.Signers
 				bothSigners[altVal.Address.String()] = altPrivVal
 
-				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.ProposedHeader.Height, trustedHeight, suite.chainB.ProposedHeader.Time, bothValSet, suite.chainB.NextVals, trustedVals, bothSigners)
+				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.CurrentHeader.Height, trustedHeight, suite.chainB.CurrentHeader.Time, bothValSet, suite.chainB.NextVals, trustedVals, bothSigners)
 			},
-			expErr: nil,
+			expPass: true,
 		},
 		{
 			name: "unsuccessful updates, passed in incorrect trusted validators for given consensus state",
 			malleate: func() {
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				trustedHeight := path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
 				// Create bothValSet with both suite validator and altVal
-				bothValSet := cmttypes.NewValidatorSet(append(suite.chainB.Vals.Validators, altVal))
+				bothValSet := tmtypes.NewValidatorSet(append(suite.chainB.Vals.Validators, altVal))
 				bothSigners := suite.chainB.Signers
 				bothSigners[altVal.Address.String()] = altPrivVal
 
-				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.ProposedHeader.Height+1, trustedHeight, suite.chainB.ProposedHeader.Time, bothValSet, bothValSet, bothValSet, bothSigners)
+				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.CurrentHeader.Height+1, trustedHeight, suite.chainB.CurrentHeader.Time, bothValSet, bothValSet, bothValSet, bothSigners)
 			},
-			expErr: errors.New("invalid validator set"),
+			expPass: false,
 		},
 		{
 			name: "unsuccessful verify header with next height: update header mismatches nextValSetHash",
 			malleate: func() {
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				trustedHeight := path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
-				trustedVals, ok := suite.chainB.TrustedValidators[trustedHeight.RevisionHeight+1]
-				suite.Require().True(ok)
+				trustedVals, found := suite.chainB.GetValsAtHeight(int64(trustedHeight.RevisionHeight) + 1)
+				suite.Require().True(found)
 
 				// this will err as altValSet.Hash() != consState.NextValidatorsHash
-				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.ProposedHeader.Height+1, trustedHeight, suite.chainB.ProposedHeader.Time, altValSet, altValSet, trustedVals, altSigners)
+				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.CurrentHeader.Height+1, trustedHeight, suite.chainB.CurrentHeader.Time, altValSet, altValSet, trustedVals, altSigners)
 			},
-			expErr: errors.New("failed to verify header"),
+			expPass: false,
 		},
 		{
 			name: "unsuccessful update with future height: too much change in validator set",
 			malleate: func() {
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				trustedHeight := path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
-				trustedVals, ok := suite.chainB.TrustedValidators[trustedHeight.RevisionHeight+1]
-				suite.Require().True(ok)
+				trustedVals, found := suite.chainB.GetValsAtHeight(int64(trustedHeight.RevisionHeight) + 1)
+				suite.Require().True(found)
 
-				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.ProposedHeader.Height+1, trustedHeight, suite.chainB.ProposedHeader.Time, altValSet, altValSet, trustedVals, altSigners)
+				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.CurrentHeader.Height+1, trustedHeight, suite.chainB.CurrentHeader.Time, altValSet, altValSet, trustedVals, altSigners)
 			},
-			expErr: errors.New("failed to verify header: cant trust new val set"),
+			expPass: false,
 		},
 		{
 			name: "unsuccessful verify header: header height revision and trusted height revision mismatch",
 			malleate: func() {
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
-				trustedVals, ok := suite.chainB.TrustedValidators[trustedHeight.RevisionHeight+1]
-				suite.Require().True(ok)
+				trustedHeight := path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
+				trustedVals, found := suite.chainB.GetValsAtHeight(int64(trustedHeight.RevisionHeight) + 1)
+				suite.Require().True(found)
 
-				header = suite.chainB.CreateTMClientHeader(chainIDRevision1, 3, trustedHeight, suite.chainB.ProposedHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
+				header = suite.chainB.CreateTMClientHeader(chainIDRevision1, 3, trustedHeight, suite.chainB.CurrentHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
 			},
-			expErr: errors.New("invalid client header"),
+			expPass: false,
 		},
 		{
 			name: "unsuccessful verify header: header height < consensus height",
 			malleate: func() {
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				trustedHeight := path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
-				trustedVals, ok := suite.chainB.TrustedValidators[trustedHeight.RevisionHeight+1]
-				suite.Require().True(ok)
+				trustedVals, found := suite.chainB.GetValsAtHeight(int64(trustedHeight.RevisionHeight) + 1)
+				suite.Require().True(found)
 
 				heightMinus1 := clienttypes.NewHeight(trustedHeight.RevisionNumber, trustedHeight.RevisionHeight-1)
 
 				// Make new header at height less than latest client state
-				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, int64(heightMinus1.RevisionHeight), trustedHeight, suite.chainB.ProposedHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
+				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, int64(heightMinus1.RevisionHeight), trustedHeight, suite.chainB.CurrentHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
 			},
-			expErr: errors.New("invalid client header"),
+			expPass: false,
 		},
 		{
 			name: "unsuccessful verify header: header basic validation failed",
@@ -179,116 +169,109 @@ func (suite *TendermintTestSuite) TestVerifyHeader() {
 				// cause header to fail validatebasic by changing commit height to mismatch header height
 				header.SignedHeader.Commit.Height = revisionHeight - 1
 			},
-			expErr: errors.New("header and commit height mismatch"),
+			expPass: false,
 		},
 		{
 			name: "unsuccessful verify header: header timestamp is not past last client timestamp",
 			malleate: func() {
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				trustedHeight := path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
-				trustedVals, ok := suite.chainB.TrustedValidators[trustedHeight.RevisionHeight]
-				suite.Require().True(ok)
+				trustedVals, found := suite.chainB.GetValsAtHeight(int64(trustedHeight.RevisionHeight))
+				suite.Require().True(found)
 
-				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.ProposedHeader.Height+1, trustedHeight, suite.chainB.ProposedHeader.Time.Add(-time.Minute), suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
+				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.CurrentHeader.Height+1, trustedHeight, suite.chainB.CurrentHeader.Time.Add(-time.Minute), suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
 			},
-			expErr: errors.New("failed to verify header"),
+			expPass: false,
 		},
 		{
 			name: "unsuccessful verify header: header with incorrect header chain-id",
 			malleate: func() {
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				trustedHeight := path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
-				trustedVals, ok := suite.chainB.TrustedValidators[trustedHeight.RevisionHeight]
-				suite.Require().True(ok)
+				trustedVals, found := suite.chainB.GetValsAtHeight(int64(trustedHeight.RevisionHeight))
+				suite.Require().True(found)
 
-				header = suite.chainB.CreateTMClientHeader(chainID, suite.chainB.ProposedHeader.Height+1, trustedHeight, suite.chainB.ProposedHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
+				header = suite.chainB.CreateTMClientHeader(chainID, suite.chainB.CurrentHeader.Height+1, trustedHeight, suite.chainB.CurrentHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
 			},
-			expErr: errors.New("header height revision 0 does not match trusted header revision 1"),
+			expPass: false,
 		},
 		{
 			name: "unsuccessful update: trusting period has passed since last client timestamp",
 			malleate: func() {
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				trustedHeight := path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
-				trustedVals, ok := suite.chainB.TrustedValidators[trustedHeight.RevisionHeight]
-				suite.Require().True(ok)
+				trustedVals, found := suite.chainB.GetValsAtHeight(int64(trustedHeight.RevisionHeight))
+				suite.Require().True(found)
 
-				header = suite.chainA.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.ProposedHeader.Height+1, trustedHeight, suite.chainB.ProposedHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
+				header = suite.chainA.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.CurrentHeader.Height+1, trustedHeight, suite.chainB.CurrentHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
 
 				suite.chainB.ExpireClient(ibctesting.TrustingPeriod)
 			},
-			expErr: errors.New("failed to verify header"),
+			expPass: false,
 		},
 		{
 			name: "unsuccessful update for a previous revision",
 			malleate: func() {
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				trustedHeight := path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
-				trustedVals, ok := suite.chainB.TrustedValidators[trustedHeight.RevisionHeight+1]
-				suite.Require().True(ok)
+				trustedVals, found := suite.chainB.GetValsAtHeight(int64(trustedHeight.RevisionHeight) + 1)
+				suite.Require().True(found)
 
-				// passing the ProposedHeader.Height as the block height as it will become an update to previous revision once we upgrade the client
-				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.ProposedHeader.Height, trustedHeight, suite.chainB.ProposedHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
+				// passing the CurrentHeader.Height as the block height as it will become an update to previous revision once we upgrade the client
+				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.CurrentHeader.Height, trustedHeight, suite.chainB.CurrentHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
 
 				// increment the revision of the chain
 				err = path.EndpointB.UpgradeChain()
 				suite.Require().NoError(err)
 			},
-			expErr: errors.New("failed to verify header"),
+			expPass: false,
 		},
 		{
 			name: "successful update with identical header to a previous update",
 			malleate: func() {
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				trustedHeight := path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
-				trustedVals, ok := suite.chainB.TrustedValidators[trustedHeight.RevisionHeight+1]
-				suite.Require().True(ok)
+				trustedVals, found := suite.chainB.GetValsAtHeight(int64(trustedHeight.RevisionHeight) + 1)
+				suite.Require().True(found)
 
-				// passing the ProposedHeader.Height as the block height as it will become a previous height once we commit N blocks
-				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.ProposedHeader.Height, trustedHeight, suite.chainB.ProposedHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
+				// passing the CurrentHeader.Height as the block height as it will become a previous height once we commit N blocks
+				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.CurrentHeader.Height, trustedHeight, suite.chainB.CurrentHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
 
 				// update client so the header constructed becomes a duplicate
 				err = path.EndpointA.UpdateClient()
 				suite.Require().NoError(err)
 			},
-			expErr: nil,
+			expPass: true,
 		},
 
 		{
 			name: "unsuccessful update to a future revision",
 			malleate: func() {
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				trustedHeight := path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
-				trustedVals, ok := suite.chainB.TrustedValidators[trustedHeight.RevisionHeight+1]
-				suite.Require().True(ok)
+				trustedVals, found := suite.chainB.GetValsAtHeight(int64(trustedHeight.RevisionHeight) + 1)
+				suite.Require().True(found)
 
-				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID+"-1", suite.chainB.ProposedHeader.Height+5, trustedHeight, suite.chainB.ProposedHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
+				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID+"-1", suite.chainB.CurrentHeader.Height+5, trustedHeight, suite.chainB.CurrentHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
 			},
-			expErr: errors.New("failed to verify header"),
+			expPass: false,
 		},
 
 		{
 			name: "unsuccessful update: header height revision and trusted height revision mismatch",
 			malleate: func() {
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				trustedHeight := path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
-				trustedVals, ok := suite.chainB.TrustedValidators[trustedHeight.RevisionHeight+1]
-				suite.Require().True(ok)
+				trustedVals, found := suite.chainB.GetValsAtHeight(int64(trustedHeight.RevisionHeight) + 1)
+				suite.Require().True(found)
 
 				// increment the revision of the chain
 				err = path.EndpointB.UpgradeChain()
 				suite.Require().NoError(err)
 
-				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.ProposedHeader.Height, trustedHeight, suite.chainB.ProposedHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
+				header = suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.CurrentHeader.Height, trustedHeight, suite.chainB.CurrentHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
 			},
-			expErr: errors.New("header height revision 2 does not match trusted header revision 1"),
+			expPass: false,
 		},
 	}
 
@@ -303,23 +286,21 @@ func (suite *TendermintTestSuite) TestVerifyHeader() {
 
 			// ensure counterparty state is committed
 			suite.coordinator.CommitBlock(suite.chainB)
-			trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-			suite.Require().True(ok)
-			header, err = path.EndpointA.Counterparty.Chain.IBCClientHeader(path.EndpointA.Counterparty.Chain.LatestCommittedHeader, trustedHeight)
-			suite.Require().NoError(err)
-
-			lightClientModule, err := suite.chainA.App.GetIBCKeeper().ClientKeeper.Route(suite.chainA.GetContext(), path.EndpointA.ClientID)
+			header, err = path.EndpointA.Chain.ConstructUpdateTMClientHeader(path.EndpointA.Counterparty.Chain, path.EndpointA.ClientID)
 			suite.Require().NoError(err)
 
 			tc.malleate()
 
-			err = lightClientModule.VerifyClientMessage(suite.chainA.GetContext(), path.EndpointA.ClientID, header)
+			clientState := path.EndpointA.GetClientState()
 
-			if tc.expErr == nil {
+			clientStore := suite.chainA.App.GetIBCKeeper().ClientKeeper.ClientStore(suite.chainA.GetContext(), path.EndpointA.ClientID)
+
+			err = clientState.VerifyClientMessage(suite.chainA.GetContext(), suite.chainA.App.AppCodec(), clientStore, header)
+
+			if tc.expPass {
 				suite.Require().NoError(err, tc.name)
 			} else {
 				suite.Require().Error(err)
-				suite.Require().ErrorContains(err, tc.expErr.Error())
 			}
 		})
 	}
@@ -346,16 +327,15 @@ func (suite *TendermintTestSuite) TestUpdateState() {
 			"success with height later than latest height", func() {
 				tmHeader, ok := clientMessage.(*ibctm.Header)
 				suite.Require().True(ok)
-				suite.Require().True(path.EndpointA.GetClientLatestHeight().(clienttypes.Height).LT(tmHeader.GetHeight()))
+				suite.Require().True(path.EndpointA.GetClientState().GetLatestHeight().LT(tmHeader.GetHeight()))
 			},
 			func() {
 				tmHeader, ok := clientMessage.(*ibctm.Header)
 				suite.Require().True(ok)
 
-				clientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-				suite.Require().True(ok)
-				suite.Require().True(clientState.LatestHeight.EQ(tmHeader.GetHeight())) // new update, updated client state should have changed
-				suite.Require().True(clientState.LatestHeight.EQ(consensusHeights[0]))
+				clientState := path.EndpointA.GetClientState()
+				suite.Require().True(clientState.GetLatestHeight().EQ(tmHeader.GetHeight())) // new update, updated client state should have changed
+				suite.Require().True(clientState.GetLatestHeight().EQ(consensusHeights[0]))
 			}, true,
 		},
 		{
@@ -368,15 +348,14 @@ func (suite *TendermintTestSuite) TestUpdateState() {
 
 				tmHeader, ok := clientMessage.(*ibctm.Header)
 				suite.Require().True(ok)
-				suite.Require().True(path.EndpointA.GetClientLatestHeight().(clienttypes.Height).GT(tmHeader.GetHeight()))
+				suite.Require().True(path.EndpointA.GetClientState().GetLatestHeight().GT(tmHeader.GetHeight()))
 
 				prevClientState = path.EndpointA.GetClientState()
 			},
 			func() {
-				clientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-				suite.Require().True(ok)
+				clientState := path.EndpointA.GetClientState()
 				suite.Require().Equal(clientState, prevClientState) // fill in height, no change to client state
-				suite.Require().True(clientState.LatestHeight.GT(consensusHeights[0]))
+				suite.Require().True(clientState.GetLatestHeight().GT(consensusHeights[0]))
 			}, true,
 		},
 		{
@@ -386,23 +365,20 @@ func (suite *TendermintTestSuite) TestUpdateState() {
 				suite.Require().NoError(err)
 
 				// use the same header which just updated the client
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
-				clientMessage, err = path.EndpointA.Counterparty.Chain.IBCClientHeader(path.EndpointA.Counterparty.Chain.LatestCommittedHeader, trustedHeight)
+				clientMessage, err = path.EndpointA.Chain.ConstructUpdateTMClientHeader(path.EndpointA.Counterparty.Chain, path.EndpointA.ClientID)
 				suite.Require().NoError(err)
 
 				tmHeader, ok := clientMessage.(*ibctm.Header)
 				suite.Require().True(ok)
-				suite.Require().Equal(path.EndpointA.GetClientLatestHeight().(clienttypes.Height), tmHeader.GetHeight())
+				suite.Require().Equal(path.EndpointA.GetClientState().GetLatestHeight(), tmHeader.GetHeight())
 
 				prevClientState = path.EndpointA.GetClientState()
 				prevConsensusState = path.EndpointA.GetConsensusState(tmHeader.GetHeight())
 			},
 			func() {
-				clientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-				suite.Require().True(ok)
+				clientState := path.EndpointA.GetClientState()
 				suite.Require().Equal(clientState, prevClientState)
-				suite.Require().True(clientState.LatestHeight.EQ(consensusHeights[0]))
+				suite.Require().True(clientState.GetLatestHeight().EQ(consensusHeights[0]))
 
 				tmHeader, ok := clientMessage.(*ibctm.Header)
 				suite.Require().True(ok)
@@ -414,9 +390,7 @@ func (suite *TendermintTestSuite) TestUpdateState() {
 				// this height will be expired and pruned
 				err := path.EndpointA.UpdateClient()
 				suite.Require().NoError(err)
-				var ok bool
-				pruneHeight, ok = path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				pruneHeight = path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
 				// Increment the time by a week
 				suite.coordinator.IncrementTimeBy(7 * 24 * time.Hour)
@@ -433,19 +407,16 @@ func (suite *TendermintTestSuite) TestUpdateState() {
 
 				// ensure counterparty state is committed
 				suite.coordinator.CommitBlock(suite.chainB)
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
-				clientMessage, err = path.EndpointA.Counterparty.Chain.IBCClientHeader(path.EndpointA.Counterparty.Chain.LatestCommittedHeader, trustedHeight)
+				clientMessage, err = path.EndpointA.Chain.ConstructUpdateTMClientHeader(path.EndpointA.Counterparty.Chain, path.EndpointA.ClientID)
 				suite.Require().NoError(err)
 			},
 			func() {
 				tmHeader, ok := clientMessage.(*ibctm.Header)
 				suite.Require().True(ok)
 
-				clientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-				suite.Require().True(ok)
-				suite.Require().True(clientState.LatestHeight.EQ(tmHeader.GetHeight())) // new update, updated client state should have changed
-				suite.Require().True(clientState.LatestHeight.EQ(consensusHeights[0]))
+				clientState := path.EndpointA.GetClientState()
+				suite.Require().True(clientState.GetLatestHeight().EQ(tmHeader.GetHeight())) // new update, updated client state should have changed
+				suite.Require().True(clientState.GetLatestHeight().EQ(consensusHeights[0]))
 
 				// ensure consensus state was pruned
 				_, found := path.EndpointA.Chain.GetConsensusState(path.EndpointA.ClientID, pruneHeight)
@@ -457,9 +428,7 @@ func (suite *TendermintTestSuite) TestUpdateState() {
 				// this height will be expired and pruned
 				err := path.EndpointA.UpdateClient()
 				suite.Require().NoError(err)
-				var ok bool
-				pruneHeight, ok = path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				pruneHeight = path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
 				// assert that a consensus state exists at the prune height
 				consensusState, found := path.EndpointA.Chain.GetConsensusState(path.EndpointA.ClientID, pruneHeight)
@@ -480,19 +449,16 @@ func (suite *TendermintTestSuite) TestUpdateState() {
 				suite.Require().NoError(err)
 
 				// use the same header which just updated the client
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
-				clientMessage, err = path.EndpointA.Counterparty.Chain.IBCClientHeader(path.EndpointA.Counterparty.Chain.LatestCommittedHeader, trustedHeight)
+				clientMessage, err = path.EndpointA.Chain.ConstructUpdateTMClientHeader(path.EndpointA.Counterparty.Chain, path.EndpointA.ClientID)
 				suite.Require().NoError(err)
 			},
 			func() {
 				tmHeader, ok := clientMessage.(*ibctm.Header)
 				suite.Require().True(ok)
 
-				clientState, ok := path.EndpointA.GetClientState().(*ibctm.ClientState)
-				suite.Require().True(ok)
-				suite.Require().True(clientState.LatestHeight.EQ(tmHeader.GetHeight())) // new update, updated client state should have changed
-				suite.Require().True(clientState.LatestHeight.EQ(consensusHeights[0]))
+				clientState := path.EndpointA.GetClientState()
+				suite.Require().True(clientState.GetLatestHeight().EQ(tmHeader.GetHeight())) // new update, updated client state should have changed
+				suite.Require().True(clientState.GetLatestHeight().EQ(consensusHeights[0]))
 
 				// ensure consensus state was pruned
 				_, found := path.EndpointA.Chain.GetConsensusState(path.EndpointA.ClientID, pruneHeight)
@@ -519,24 +485,18 @@ func (suite *TendermintTestSuite) TestUpdateState() {
 
 			// ensure counterparty state is committed
 			suite.coordinator.CommitBlock(suite.chainB)
-			trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-			suite.Require().True(ok)
-			clientMessage, err = path.EndpointA.Counterparty.Chain.IBCClientHeader(path.EndpointA.Counterparty.Chain.LatestCommittedHeader, trustedHeight)
-			suite.Require().NoError(err)
-
-			lightClientModule, err := suite.chainA.App.GetIBCKeeper().ClientKeeper.Route(suite.chainA.GetContext(), path.EndpointA.ClientID)
+			clientMessage, err = path.EndpointA.Chain.ConstructUpdateTMClientHeader(path.EndpointA.Counterparty.Chain, path.EndpointA.ClientID)
 			suite.Require().NoError(err)
 
 			tc.malleate()
 
+			clientState := path.EndpointA.GetClientState()
 			clientStore = suite.chainA.App.GetIBCKeeper().ClientKeeper.ClientStore(suite.chainA.GetContext(), path.EndpointA.ClientID)
 
 			if tc.expPass {
-				consensusHeights = lightClientModule.UpdateState(suite.chainA.GetContext(), path.EndpointA.ClientID, clientMessage)
+				consensusHeights = clientState.UpdateState(suite.chainA.GetContext(), suite.chainA.App.AppCodec(), clientStore, clientMessage)
 
-				header, ok := clientMessage.(*ibctm.Header)
-				suite.Require().True(ok)
-
+				header := clientMessage.(*ibctm.Header)
 				expConsensusState := &ibctm.ConsensusState{
 					Timestamp:          header.GetTime(),
 					Root:               commitmenttypes.NewMerkleRoot(header.Header.GetAppHash()),
@@ -549,12 +509,9 @@ func (suite *TendermintTestSuite) TestUpdateState() {
 				suite.Require().Equal(expConsensusState, updatedConsensusState)
 
 			} else {
-				consensusHeights = lightClientModule.UpdateState(suite.chainA.GetContext(), path.EndpointA.ClientID, clientMessage)
-				suite.Require().Empty(consensusHeights)
-
-				consensusState, found := suite.chainA.GetSimApp().GetIBCKeeper().ClientKeeper.GetClientConsensusState(suite.chainA.GetContext(), path.EndpointA.ClientID, clienttypes.NewHeight(1, uint64(suite.chainB.GetContext().BlockHeight())))
-				suite.Require().False(found)
-				suite.Require().Nil(consensusState)
+				suite.Require().Panics(func() {
+					clientState.UpdateState(suite.chainA.GetContext(), suite.chainA.App.AppCodec(), clientStore, clientMessage)
+				})
 			}
 
 			// perform custom checks
@@ -563,82 +520,10 @@ func (suite *TendermintTestSuite) TestUpdateState() {
 	}
 }
 
-func (suite *TendermintTestSuite) TestUpdateStateCheckTx() {
-	path := ibctesting.NewPath(suite.chainA, suite.chainB)
-	path.SetupClients()
-
-	createClientMessage := func() exported.ClientMessage {
-		trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-		suite.Require().True(ok)
-		header, err := path.EndpointB.Chain.IBCClientHeader(path.EndpointB.Chain.LatestCommittedHeader, trustedHeight)
-		suite.Require().NoError(err)
-		return header
-	}
-
-	// get the first height as it will be pruned first.
-	var pruneHeight exported.Height
-	getFirstHeightCb := func(height exported.Height) bool {
-		pruneHeight = height
-		return true
-	}
-	ctx := path.EndpointA.Chain.GetContext()
-	clientStore := path.EndpointA.Chain.App.GetIBCKeeper().ClientKeeper.ClientStore(ctx, path.EndpointA.ClientID)
-	ibctm.IterateConsensusStateAscending(clientStore, getFirstHeightCb)
-
-	// Increment the time by a week
-	suite.coordinator.IncrementTimeBy(7 * 24 * time.Hour)
-
-	lightClientModule, err := suite.chainA.App.GetIBCKeeper().ClientKeeper.Route(suite.chainA.GetContext(), path.EndpointA.ClientID)
-	suite.Require().NoError(err)
-
-	ctx = path.EndpointA.Chain.GetContext().WithIsCheckTx(true)
-	lightClientModule.UpdateState(ctx, path.EndpointA.ClientID, createClientMessage())
-
-	// Increment the time by another week, then update the client.
-	// This will cause the first two consensus states to become expired.
-	suite.coordinator.IncrementTimeBy(7 * 24 * time.Hour)
-	ctx = path.EndpointA.Chain.GetContext().WithIsCheckTx(true)
-	lightClientModule.UpdateState(ctx, path.EndpointA.ClientID, createClientMessage())
-
-	assertPrune := func(pruned bool) {
-		// check consensus states and associated metadata
-		consState, ok := path.EndpointA.Chain.GetConsensusState(path.EndpointA.ClientID, pruneHeight)
-		suite.Require().Equal(!pruned, ok)
-
-		processTime, ok := ibctm.GetProcessedTime(clientStore, pruneHeight)
-		suite.Require().Equal(!pruned, ok)
-
-		processHeight, ok := ibctm.GetProcessedHeight(clientStore, pruneHeight)
-		suite.Require().Equal(!pruned, ok)
-
-		consKey := ibctm.GetIterationKey(clientStore, pruneHeight)
-
-		if pruned {
-			suite.Require().Nil(consState, "expired consensus state not pruned")
-			suite.Require().Empty(processTime, "processed time metadata not pruned")
-			suite.Require().Nil(processHeight, "processed height metadata not pruned")
-			suite.Require().Nil(consKey, "iteration key not pruned")
-		} else {
-			suite.Require().NotNil(consState, "expired consensus state pruned")
-			suite.Require().NotEqual(uint64(0), processTime, "processed time metadata pruned")
-			suite.Require().NotNil(processHeight, "processed height metadata pruned")
-			suite.Require().NotNil(consKey, "iteration key pruned")
-		}
-	}
-
-	assertPrune(false)
-
-	// simulation mode must prune to calculate gas correctly
-	ctx = ctx.WithExecMode(sdk.ExecModeSimulate)
-	lightClientModule.UpdateState(ctx, path.EndpointA.ClientID, createClientMessage())
-
-	assertPrune(true)
-}
-
 func (suite *TendermintTestSuite) TestPruneConsensusState() {
 	// create path and setup clients
 	path := ibctesting.NewPath(suite.chainA, suite.chainB)
-	path.SetupClients()
+	suite.coordinator.SetupClients(path)
 
 	// get the first height as it will be pruned first.
 	var pruneHeight exported.Height
@@ -653,8 +538,7 @@ func (suite *TendermintTestSuite) TestPruneConsensusState() {
 	// this height will be expired but not pruned
 	err := path.EndpointA.UpdateClient()
 	suite.Require().NoError(err)
-	expiredHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-	suite.Require().True(ok)
+	expiredHeight := path.EndpointA.GetClientState().GetLatestHeight()
 
 	// expected values that must still remain in store after pruning
 	expectedConsState, ok := path.EndpointA.Chain.GetConsensusState(path.EndpointA.ClientID, expiredHeight)
@@ -756,19 +640,17 @@ func (suite *TendermintTestSuite) TestCheckForMisbehaviour() {
 		},
 		{
 			"invalid fork misbehaviour: identical headers", func() {
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				trustedHeight := path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
-				trustedVals, ok := suite.chainB.TrustedValidators[trustedHeight.RevisionHeight+1]
-				suite.Require().True(ok)
+				trustedVals, found := suite.chainB.GetValsAtHeight(int64(trustedHeight.RevisionHeight) + 1)
+				suite.Require().True(found)
 
 				err := path.EndpointA.UpdateClient()
 				suite.Require().NoError(err)
 
-				height, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				height := path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
-				misbehaviourHeader := suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, int64(height.RevisionHeight), trustedHeight, suite.chainB.ProposedHeader.Time.Add(time.Minute), suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
+				misbehaviourHeader := suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, int64(height.RevisionHeight), trustedHeight, suite.chainB.CurrentHeader.Time.Add(time.Minute), suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers)
 				clientMessage = &ibctm.Misbehaviour{
 					Header1: misbehaviourHeader,
 					Header2: misbehaviourHeader,
@@ -777,15 +659,14 @@ func (suite *TendermintTestSuite) TestCheckForMisbehaviour() {
 		},
 		{
 			"invalid time misbehaviour: monotonically increasing time", func() {
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				trustedHeight := path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
-				trustedVals, ok := suite.chainB.TrustedValidators[trustedHeight.RevisionHeight+1]
-				suite.Require().True(ok)
+				trustedVals, found := suite.chainB.GetValsAtHeight(int64(trustedHeight.RevisionHeight) + 1)
+				suite.Require().True(found)
 
 				clientMessage = &ibctm.Misbehaviour{
-					Header1: suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.ProposedHeader.Height+3, trustedHeight, suite.chainB.ProposedHeader.Time.Add(time.Minute), suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers),
-					Header2: suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.ProposedHeader.Height, trustedHeight, suite.chainB.ProposedHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers),
+					Header1: suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.CurrentHeader.Height+3, trustedHeight, suite.chainB.CurrentHeader.Time.Add(time.Minute), suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers),
+					Header2: suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.CurrentHeader.Height, trustedHeight, suite.chainB.CurrentHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers),
 				}
 			}, false,
 		},
@@ -837,9 +718,7 @@ func (suite *TendermintTestSuite) TestCheckForMisbehaviour() {
 		{
 			"valid fork misbehaviour returns true",
 			func() {
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
-				header1, err := path.EndpointA.Counterparty.Chain.IBCClientHeader(path.EndpointA.Counterparty.Chain.LatestCommittedHeader, trustedHeight)
+				header1, err := path.EndpointA.Chain.ConstructUpdateTMClientHeader(path.EndpointA.Counterparty.Chain, path.EndpointA.ClientID)
 				suite.Require().NoError(err)
 
 				// commit block and update client
@@ -847,9 +726,7 @@ func (suite *TendermintTestSuite) TestCheckForMisbehaviour() {
 				err = path.EndpointA.UpdateClient()
 				suite.Require().NoError(err)
 
-				trustedHeight, ok = path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
-				header2, err := path.EndpointA.Counterparty.Chain.IBCClientHeader(path.EndpointA.Counterparty.Chain.LatestCommittedHeader, trustedHeight)
+				header2, err := path.EndpointA.Chain.ConstructUpdateTMClientHeader(path.EndpointA.Counterparty.Chain, path.EndpointA.ClientID)
 				suite.Require().NoError(err)
 
 				// assign the same height, each header will have a different commit hash
@@ -865,15 +742,14 @@ func (suite *TendermintTestSuite) TestCheckForMisbehaviour() {
 		},
 		{
 			"valid time misbehaviour: not monotonically increasing time", func() {
-				trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
+				trustedHeight := path.EndpointA.GetClientState().GetLatestHeight().(clienttypes.Height)
 
-				trustedVals, ok := suite.chainB.TrustedValidators[trustedHeight.RevisionHeight+1]
-				suite.Require().True(ok)
+				trustedVals, found := suite.chainB.GetValsAtHeight(int64(trustedHeight.RevisionHeight) + 1)
+				suite.Require().True(found)
 
 				clientMessage = &ibctm.Misbehaviour{
-					Header2: suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.ProposedHeader.Height+3, trustedHeight, suite.chainB.ProposedHeader.Time.Add(time.Minute), suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers),
-					Header1: suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.ProposedHeader.Height, trustedHeight, suite.chainB.ProposedHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers),
+					Header2: suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.CurrentHeader.Height+3, trustedHeight, suite.chainB.CurrentHeader.Time.Add(time.Minute), suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers),
+					Header1: suite.chainB.CreateTMClientHeader(suite.chainB.ChainID, suite.chainB.CurrentHeader.Height, trustedHeight, suite.chainB.CurrentHeader.Time, suite.chainB.Vals, suite.chainB.NextVals, trustedVals, suite.chainB.Signers),
 				}
 			}, true,
 		},
@@ -891,19 +767,18 @@ func (suite *TendermintTestSuite) TestCheckForMisbehaviour() {
 
 			// ensure counterparty state is committed
 			suite.coordinator.CommitBlock(suite.chainB)
-			trustedHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-			suite.Require().True(ok)
-			clientMessage, err = path.EndpointA.Counterparty.Chain.IBCClientHeader(path.EndpointA.Counterparty.Chain.LatestCommittedHeader, trustedHeight)
-			suite.Require().NoError(err)
-
-			lightClientModule, err := suite.chainA.App.GetIBCKeeper().ClientKeeper.Route(suite.chainA.GetContext(), path.EndpointA.ClientID)
+			clientMessage, err = path.EndpointA.Chain.ConstructUpdateTMClientHeader(path.EndpointA.Counterparty.Chain, path.EndpointA.ClientID)
 			suite.Require().NoError(err)
 
 			tc.malleate()
 
-			foundMisbehaviour := lightClientModule.CheckForMisbehaviour(
+			clientState := path.EndpointA.GetClientState()
+			clientStore := suite.chainA.App.GetIBCKeeper().ClientKeeper.ClientStore(suite.chainA.GetContext(), path.EndpointA.ClientID)
+
+			foundMisbehaviour := clientState.CheckForMisbehaviour(
 				suite.chainA.GetContext(),
-				path.EndpointA.ClientID,
+				suite.chainA.App.AppCodec(),
+				clientStore, // pass in clientID prefixed clientStore
 				clientMessage,
 			)
 
@@ -942,14 +817,12 @@ func (suite *TendermintTestSuite) TestUpdateStateOnMisbehaviour() {
 			err := path.EndpointA.CreateClient()
 			suite.Require().NoError(err)
 
-			lightClientModule, err := suite.chainA.App.GetIBCKeeper().ClientKeeper.Route(suite.chainA.GetContext(), path.EndpointA.ClientID)
-			suite.Require().NoError(err)
-
 			tc.malleate()
 
+			clientState := path.EndpointA.GetClientState()
 			clientStore := suite.chainA.App.GetIBCKeeper().ClientKeeper.ClientStore(suite.chainA.GetContext(), path.EndpointA.ClientID)
 
-			lightClientModule.UpdateStateOnMisbehaviour(suite.chainA.GetContext(), path.EndpointA.ClientID, nil)
+			clientState.UpdateStateOnMisbehaviour(suite.chainA.GetContext(), suite.chainA.App.AppCodec(), clientStore, nil)
 
 			if tc.expPass {
 				clientStateBz := clientStore.Get(host.ClientStateKey())

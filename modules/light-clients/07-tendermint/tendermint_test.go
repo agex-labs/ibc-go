@@ -9,13 +9,14 @@ import (
 	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
-	cmtbytes "github.com/cometbft/cometbft/libs/bytes"
-	cmttypes "github.com/cometbft/cometbft/types"
+	tmbytes "github.com/cometbft/cometbft/libs/bytes"
+	tmtypes "github.com/cometbft/cometbft/types"
 
-	clienttypes "github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
-	ibctm "github.com/cosmos/ibc-go/v10/modules/light-clients/07-tendermint"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
-	"github.com/cosmos/ibc-go/v10/testing/simapp"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	ibctm "github.com/cosmos/ibc-go/v8/modules/light-clients/07-tendermint"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
+	ibctestingmock "github.com/cosmos/ibc-go/v8/testing/mock"
+	"github.com/cosmos/ibc-go/v8/testing/simapp"
 )
 
 const (
@@ -29,10 +30,9 @@ const (
 )
 
 var (
-	height             = clienttypes.NewHeight(0, 4)
-	newClientHeight    = clienttypes.NewHeight(1, 1)
-	upgradePath        = []string{"upgrade", "upgradedIBCState"}
-	invalidUpgradePath = []string{"upgrade", ""}
+	height          = clienttypes.NewHeight(0, 4)
+	newClientHeight = clienttypes.NewHeight(1, 1)
+	upgradePath     = []string{"upgrade", "upgradedIBCState"}
 )
 
 type TendermintTestSuite struct {
@@ -47,10 +47,10 @@ type TendermintTestSuite struct {
 	// TODO: deprecate usage in favor of testing package
 	ctx        sdk.Context
 	cdc        codec.Codec
-	privVal    cmttypes.PrivValidator
-	valSet     *cmttypes.ValidatorSet
-	signers    map[string]cmttypes.PrivValidator
-	valsHash   cmtbytes.HexBytes
+	privVal    tmtypes.PrivValidator
+	valSet     *tmtypes.ValidatorSet
+	signers    map[string]tmtypes.PrivValidator
+	valsHash   tmbytes.HexBytes
 	header     *ibctm.Header
 	now        time.Time
 	headerTime time.Time
@@ -78,32 +78,32 @@ func (suite *TendermintTestSuite) SetupTest() {
 	// Header time is intended to be time for any new header used for updates
 	suite.headerTime = time.Date(2020, 1, 2, 0, 0, 0, 0, time.UTC)
 
-	suite.privVal = cmttypes.NewMockPV()
+	suite.privVal = ibctestingmock.NewPV()
 
 	pubKey, err := suite.privVal.GetPubKey()
 	suite.Require().NoError(err)
 
 	heightMinus1 := clienttypes.NewHeight(0, height.RevisionHeight-1)
 
-	val := cmttypes.NewValidator(pubKey, 10)
-	suite.signers = make(map[string]cmttypes.PrivValidator)
+	val := tmtypes.NewValidator(pubKey, 10)
+	suite.signers = make(map[string]tmtypes.PrivValidator)
 	suite.signers[val.Address.String()] = suite.privVal
-	suite.valSet = cmttypes.NewValidatorSet([]*cmttypes.Validator{val})
+	suite.valSet = tmtypes.NewValidatorSet([]*tmtypes.Validator{val})
 	suite.valsHash = suite.valSet.Hash()
 	suite.header = suite.chainA.CreateTMClientHeader(chainID, int64(height.RevisionHeight), heightMinus1, suite.now, suite.valSet, suite.valSet, suite.valSet, suite.signers)
 	suite.ctx = app.BaseApp.NewContext(checkTx)
 }
 
-func getAltSigners(altVal *cmttypes.Validator, altPrivVal cmttypes.PrivValidator) map[string]cmttypes.PrivValidator {
-	return map[string]cmttypes.PrivValidator{altVal.Address.String(): altPrivVal}
+func getAltSigners(altVal *tmtypes.Validator, altPrivVal tmtypes.PrivValidator) map[string]tmtypes.PrivValidator {
+	return map[string]tmtypes.PrivValidator{altVal.Address.String(): altPrivVal}
 }
 
-func getBothSigners(suite *TendermintTestSuite, altVal *cmttypes.Validator, altPrivVal cmttypes.PrivValidator) (*cmttypes.ValidatorSet, map[string]cmttypes.PrivValidator) {
+func getBothSigners(suite *TendermintTestSuite, altVal *tmtypes.Validator, altPrivVal tmtypes.PrivValidator) (*tmtypes.ValidatorSet, map[string]tmtypes.PrivValidator) {
 	// Create bothValSet with both suite validator and altVal. Would be valid update
-	bothValSet := cmttypes.NewValidatorSet(append(suite.valSet.Validators, altVal))
+	bothValSet := tmtypes.NewValidatorSet(append(suite.valSet.Validators, altVal))
 	// Create signer array and ensure it is in same order as bothValSet
 	_, suiteVal := suite.valSet.GetByIndex(0)
-	bothSigners := map[string]cmttypes.PrivValidator{
+	bothSigners := map[string]tmtypes.PrivValidator{
 		suiteVal.Address.String(): suite.privVal,
 		altVal.Address.String():   altPrivVal,
 	}

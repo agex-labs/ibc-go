@@ -31,9 +31,7 @@ func (suite *MerkleTestSuite) SetupTest() {
 	err := suite.store.LoadVersion(0)
 	suite.Require().NoError(err)
 
-	var ok bool
-	suite.iavlStore, ok = suite.store.GetCommitStore(suite.storeKey).(*iavl.Store)
-	suite.Require().True(ok)
+	suite.iavlStore = suite.store.GetCommitStore(suite.storeKey).(*iavl.Store)
 }
 
 func TestMerkleTestSuite(t *testing.T) {

@@ -1,23 +1,22 @@
 package tendermint_test
 
 import (
-	"errors"
 	"time"
 
-	cmtprotocrypto "github.com/cometbft/cometbft/proto/tendermint/crypto"
+	tmprotocrypto "github.com/cometbft/cometbft/proto/tendermint/crypto"
 
-	clienttypes "github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
-	"github.com/cosmos/ibc-go/v10/modules/core/exported"
-	ibctm "github.com/cosmos/ibc-go/v10/modules/light-clients/07-tendermint"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	ibctm "github.com/cosmos/ibc-go/v8/modules/light-clients/07-tendermint"
 )
 
 func (suite *TendermintTestSuite) TestGetHeight() {
-	header := suite.chainA.LatestCommittedHeader
+	header := suite.chainA.LastHeader
 	suite.Require().NotEqual(uint64(0), header.GetHeight())
 }
 
 func (suite *TendermintTestSuite) TestGetTime() {
-	header := suite.chainA.LatestCommittedHeader
+	header := suite.chainA.LastHeader
 	suite.Require().NotEqual(time.Time{}, header.GetTime())
 }
 
@@ -26,37 +25,35 @@ func (suite *TendermintTestSuite) TestHeaderValidateBasic() {
 	testCases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
-		{"valid header", func() {}, nil},
+		{"valid header", func() {}, true},
 		{"header is nil", func() {
 			header.Header = nil
-		}, errors.New("tendermint header cannot be nil")},
+		}, false},
 		{"signed header is nil", func() {
 			header.SignedHeader = nil
-		}, errors.New("tendermint signed header cannot be nil")},
+		}, false},
 		{"SignedHeaderFromProto failed", func() {
 			header.SignedHeader.Commit.Height = -1
-		}, errors.New("header is not a tendermint header")},
+		}, false},
 		{"signed header failed tendermint ValidateBasic", func() {
-			header = suite.chainA.LatestCommittedHeader
+			header = suite.chainA.LastHeader
 			header.SignedHeader.Commit = nil
-		}, errors.New("header failed basic validation")},
+		}, false},
 		{"trusted height is equal to header height", func() {
-			var ok bool
-			header.TrustedHeight, ok = header.GetHeight().(clienttypes.Height)
-			suite.Require().True(ok)
-		}, errors.New("invalid header height")},
+			header.TrustedHeight = header.GetHeight().(clienttypes.Height)
+		}, false},
 		{"validator set nil", func() {
 			header.ValidatorSet = nil
-		}, errors.New("invalid client header")},
+		}, false},
 		{"ValidatorSetFromProto failed", func() {
-			header.ValidatorSet.Validators[0].PubKey = cmtprotocrypto.PublicKey{}
-		}, errors.New("validator set is not tendermint validator set")},
+			header.ValidatorSet.Validators[0].PubKey = tmprotocrypto.PublicKey{}
+		}, false},
 		{"header validator hash does not equal hash of validator set", func() {
 			// use chainB's randomly generated validator set
-			header.ValidatorSet = suite.chainB.LatestCommittedHeader.ValidatorSet
-		}, errors.New("validator set does not match hash")},
+			header.ValidatorSet = suite.chainB.LastHeader.ValidatorSet
+		}, false},
 	}
 
 	suite.Require().Equal(exported.Tendermint, suite.header.ClientType())
@@ -67,17 +64,16 @@ func (suite *TendermintTestSuite) TestHeaderValidateBasic() {
 		suite.Run(tc.name, func() {
 			suite.SetupTest()
 
-			header = suite.chainA.LatestCommittedHeader // must be explicitly changed in malleate
+			header = suite.chainA.LastHeader // must be explicitly changed in malleate
 
 			tc.malleate()
 
 			err := header.ValidateBasic()
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err)
 			} else {
 				suite.Require().Error(err)
-				suite.Require().ErrorContains(err, tc.expErr.Error())
 			}
 		})
 	}

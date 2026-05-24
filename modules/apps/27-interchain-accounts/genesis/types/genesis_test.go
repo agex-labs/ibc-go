@@ -5,12 +5,11 @@ import (
 
 	testifysuite "github.com/stretchr/testify/suite"
 
-	controllertypes "github.com/cosmos/ibc-go/v10/modules/apps/27-interchain-accounts/controller/types"
-	genesistypes "github.com/cosmos/ibc-go/v10/modules/apps/27-interchain-accounts/genesis/types"
-	hosttypes "github.com/cosmos/ibc-go/v10/modules/apps/27-interchain-accounts/host/types"
-	icatypes "github.com/cosmos/ibc-go/v10/modules/apps/27-interchain-accounts/types"
-	host "github.com/cosmos/ibc-go/v10/modules/core/24-host"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
+	controllertypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/controller/types"
+	genesistypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/genesis/types"
+	hosttypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/host/types"
+	icatypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/types"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
 var (
@@ -35,33 +34,33 @@ func (suite *GenesisTypesTestSuite) TestValidateGenesisState() {
 	testCases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"success",
 			func() {},
-			nil,
+			true,
 		},
 		{
 			"failed to validate - empty value",
 			func() {
 				genesisState = genesistypes.GenesisState{}
 			},
-			host.ErrInvalidID,
+			false,
 		},
 		{
 			"failed to validate - invalid controller genesis",
 			func() {
 				genesisState = *genesistypes.NewGenesisState(genesistypes.ControllerGenesisState{Ports: []string{"invalid|port"}}, genesistypes.DefaultHostGenesis())
 			},
-			host.ErrInvalidID,
+			false,
 		},
 		{
 			"failed to validate - invalid host genesis",
 			func() {
 				genesisState = *genesistypes.NewGenesisState(genesistypes.DefaultControllerGenesis(), genesistypes.HostGenesisState{})
 			},
-			host.ErrInvalidID,
+			false,
 		},
 	}
 
@@ -75,11 +74,10 @@ func (suite *GenesisTypesTestSuite) TestValidateGenesisState() {
 
 			err := genesisState.Validate()
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err, tc.name)
 			} else {
 				suite.Require().Error(err, tc.name)
-				suite.Require().ErrorIs(err, tc.expErr)
 			}
 		})
 	}
@@ -91,12 +89,12 @@ func (suite *GenesisTypesTestSuite) TestValidateControllerGenesisState() {
 	testCases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"success",
 			func() {},
-			nil,
+			true,
 		},
 		{
 			"failed to validate active channel - invalid port identifier",
@@ -110,7 +108,7 @@ func (suite *GenesisTypesTestSuite) TestValidateControllerGenesisState() {
 
 				genesisState = genesistypes.NewControllerGenesisState(activeChannels, []genesistypes.RegisteredInterchainAccount{}, []string{}, controllertypes.DefaultParams())
 			},
-			host.ErrInvalidID,
+			false,
 		},
 		{
 			"failed to validate active channel - invalid channel identifier",
@@ -124,7 +122,7 @@ func (suite *GenesisTypesTestSuite) TestValidateControllerGenesisState() {
 
 				genesisState = genesistypes.NewControllerGenesisState(activeChannels, []genesistypes.RegisteredInterchainAccount{}, []string{}, controllertypes.DefaultParams())
 			},
-			host.ErrInvalidID,
+			false,
 		},
 		{
 			"failed to validate registered account - invalid port identifier",
@@ -145,7 +143,7 @@ func (suite *GenesisTypesTestSuite) TestValidateControllerGenesisState() {
 
 				genesisState = genesistypes.NewControllerGenesisState(activeChannels, registeredAccounts, []string{}, controllertypes.DefaultParams())
 			},
-			host.ErrInvalidID,
+			false,
 		},
 		{
 			"failed to validate registered account - invalid owner address",
@@ -166,7 +164,7 @@ func (suite *GenesisTypesTestSuite) TestValidateControllerGenesisState() {
 
 				genesisState = genesistypes.NewControllerGenesisState(activeChannels, registeredAccounts, []string{}, controllertypes.DefaultParams())
 			},
-			icatypes.ErrInvalidAccountAddress,
+			false,
 		},
 		{
 			"failed to validate controller ports - invalid port identifier",
@@ -187,7 +185,7 @@ func (suite *GenesisTypesTestSuite) TestValidateControllerGenesisState() {
 
 				genesisState = genesistypes.NewControllerGenesisState(activeChannels, registeredAccounts, []string{"invalid|port"}, controllertypes.DefaultParams())
 			},
-			host.ErrInvalidID,
+			false,
 		},
 	}
 
@@ -201,11 +199,10 @@ func (suite *GenesisTypesTestSuite) TestValidateControllerGenesisState() {
 
 			err := genesisState.Validate()
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err, tc.name)
 			} else {
 				suite.Require().Error(err, tc.name)
-				suite.Require().ErrorIs(err, tc.expErr)
 			}
 		})
 	}
@@ -217,12 +214,12 @@ func (suite *GenesisTypesTestSuite) TestValidateHostGenesisState() {
 	testCases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"success",
 			func() {},
-			nil,
+			true,
 		},
 		{
 			"failed to validate active channel - invalid port identifier",
@@ -236,7 +233,7 @@ func (suite *GenesisTypesTestSuite) TestValidateHostGenesisState() {
 
 				genesisState = genesistypes.NewHostGenesisState(activeChannels, []genesistypes.RegisteredInterchainAccount{}, icatypes.HostPortID, hosttypes.DefaultParams())
 			},
-			host.ErrInvalidID,
+			false,
 		},
 		{
 			"failed to validate active channel - invalid channel identifier",
@@ -250,7 +247,7 @@ func (suite *GenesisTypesTestSuite) TestValidateHostGenesisState() {
 
 				genesisState = genesistypes.NewHostGenesisState(activeChannels, []genesistypes.RegisteredInterchainAccount{}, icatypes.HostPortID, hosttypes.DefaultParams())
 			},
-			host.ErrInvalidID,
+			false,
 		},
 		{
 			"failed to validate registered account - invalid port identifier",
@@ -271,7 +268,7 @@ func (suite *GenesisTypesTestSuite) TestValidateHostGenesisState() {
 
 				genesisState = genesistypes.NewHostGenesisState(activeChannels, registeredAccounts, icatypes.HostPortID, hosttypes.DefaultParams())
 			},
-			host.ErrInvalidID,
+			false,
 		},
 		{
 			"failed to validate registered account - invalid owner address",
@@ -292,7 +289,7 @@ func (suite *GenesisTypesTestSuite) TestValidateHostGenesisState() {
 
 				genesisState = genesistypes.NewHostGenesisState(activeChannels, registeredAccounts, icatypes.HostPortID, hosttypes.DefaultParams())
 			},
-			icatypes.ErrInvalidAccountAddress,
+			false,
 		},
 		{
 			"failed to validate controller ports - invalid port identifier",
@@ -313,7 +310,7 @@ func (suite *GenesisTypesTestSuite) TestValidateHostGenesisState() {
 
 				genesisState = genesistypes.NewHostGenesisState(activeChannels, registeredAccounts, "invalid|port", hosttypes.DefaultParams())
 			},
-			host.ErrInvalidID,
+			false,
 		},
 	}
 
@@ -327,11 +324,10 @@ func (suite *GenesisTypesTestSuite) TestValidateHostGenesisState() {
 
 			err := genesisState.Validate()
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err, tc.name)
 			} else {
 				suite.Require().Error(err, tc.name)
-				suite.Require().ErrorIs(err, tc.expErr)
 			}
 		})
 	}

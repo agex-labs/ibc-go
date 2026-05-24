@@ -5,17 +5,16 @@ import (
 
 	testifysuite "github.com/stretchr/testify/suite"
 
-	"github.com/cosmos/cosmos-sdk/runtime"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 
-	"github.com/cosmos/ibc-go/v10/modules/apps/27-interchain-accounts/controller/keeper"
-	"github.com/cosmos/ibc-go/v10/modules/apps/27-interchain-accounts/controller/types"
-	genesistypes "github.com/cosmos/ibc-go/v10/modules/apps/27-interchain-accounts/genesis/types"
-	icatypes "github.com/cosmos/ibc-go/v10/modules/apps/27-interchain-accounts/types"
-	channelkeeper "github.com/cosmos/ibc-go/v10/modules/core/04-channel/keeper"
-	channeltypes "github.com/cosmos/ibc-go/v10/modules/core/04-channel/types"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
+	"github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/controller/keeper"
+	"github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/controller/types"
+	genesistypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/genesis/types"
+	icatypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/types"
+	channelkeeper "github.com/cosmos/ibc-go/v8/modules/core/04-channel/keeper"
+	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
 var (
@@ -53,12 +52,12 @@ func (suite *KeeperTestSuite) SetupTest() {
 	suite.chainC = suite.coordinator.GetChain(ibctesting.GetChainID(3))
 }
 
-func NewICAPath(chainA, chainB *ibctesting.TestChain, ordering channeltypes.Order) *ibctesting.Path {
+func NewICAPath(chainA, chainB *ibctesting.TestChain) *ibctesting.Path {
 	path := ibctesting.NewPath(chainA, chainB)
 	path.EndpointA.ChannelConfig.PortID = icatypes.HostPortID
 	path.EndpointB.ChannelConfig.PortID = icatypes.HostPortID
-	path.EndpointA.ChannelConfig.Order = ordering
-	path.EndpointB.ChannelConfig.Order = ordering
+	path.EndpointA.ChannelConfig.Order = channeltypes.ORDERED
+	path.EndpointB.ChannelConfig.Order = channeltypes.ORDERED
 	path.EndpointA.ChannelConfig.Version = TestVersion
 	path.EndpointB.ChannelConfig.Version = TestVersion
 
@@ -91,7 +90,7 @@ func RegisterInterchainAccount(endpoint *ibctesting.Endpoint, owner string) erro
 
 	channelSequence := endpoint.Chain.App.GetIBCKeeper().ChannelKeeper.GetNextChannelSequence(endpoint.Chain.GetContext())
 
-	if err := endpoint.Chain.GetSimApp().ICAControllerKeeper.RegisterInterchainAccount(endpoint.Chain.GetContext(), endpoint.ConnectionID, owner, TestVersion, endpoint.ChannelConfig.Order); err != nil {
+	if err := endpoint.Chain.GetSimApp().ICAControllerKeeper.RegisterInterchainAccount(endpoint.Chain.GetContext(), endpoint.ConnectionID, owner, TestVersion); err != nil {
 		return err
 	}
 
@@ -113,30 +112,34 @@ func (suite *KeeperTestSuite) TestNewKeeper() {
 	testCases := []struct {
 		name          string
 		instantiateFn func()
-		errMsg        string
+		expPass       bool
 	}{
 		{"success", func() {
 			keeper.NewKeeper(
 				suite.chainA.GetSimApp().AppCodec(),
-				runtime.NewKVStoreService(suite.chainA.GetSimApp().GetKey(types.StoreKey)),
+				suite.chainA.GetSimApp().GetKey(types.StoreKey),
 				suite.chainA.GetSimApp().GetSubspace(types.SubModuleName),
 				suite.chainA.GetSimApp().IBCKeeper.ChannelKeeper,
 				suite.chainA.GetSimApp().IBCKeeper.ChannelKeeper,
+				suite.chainA.GetSimApp().IBCKeeper.PortKeeper,
+				suite.chainA.GetSimApp().ScopedICAControllerKeeper,
 				suite.chainA.GetSimApp().MsgServiceRouter(),
 				suite.chainA.GetSimApp().ICAControllerKeeper.GetAuthority(),
 			)
-		}, ""},
+		}, true},
 		{"failure: empty authority", func() {
 			keeper.NewKeeper(
 				suite.chainA.GetSimApp().AppCodec(),
-				runtime.NewKVStoreService(suite.chainA.GetSimApp().GetKey(types.StoreKey)),
+				suite.chainA.GetSimApp().GetKey(types.StoreKey),
 				suite.chainA.GetSimApp().GetSubspace(types.SubModuleName),
 				suite.chainA.GetSimApp().IBCKeeper.ChannelKeeper,
 				suite.chainA.GetSimApp().IBCKeeper.ChannelKeeper,
+				suite.chainA.GetSimApp().IBCKeeper.PortKeeper,
+				suite.chainA.GetSimApp().ScopedICAControllerKeeper,
 				suite.chainA.GetSimApp().MsgServiceRouter(),
 				"", // authority
 			)
-		}, "authority must be non-empty"},
+		}, false},
 	}
 
 	for _, tc := range testCases {
@@ -144,13 +147,12 @@ func (suite *KeeperTestSuite) TestNewKeeper() {
 		suite.SetupTest()
 
 		suite.Run(tc.name, func() {
-			if tc.errMsg == "" {
+			if tc.expPass {
 				suite.Require().NotPanics(
 					tc.instantiateFn,
 				)
 			} else {
-				suite.Require().PanicsWithError(
-					tc.errMsg,
+				suite.Require().Panics(
 					tc.instantiateFn,
 				)
 			}
@@ -159,137 +161,127 @@ func (suite *KeeperTestSuite) TestNewKeeper() {
 }
 
 func (suite *KeeperTestSuite) TestGetAllPorts() {
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		suite.SetupTest()
+	suite.SetupTest()
 
-		path := NewICAPath(suite.chainA, suite.chainB, ordering)
-		path.SetupConnections()
+	path := NewICAPath(suite.chainA, suite.chainB)
+	suite.coordinator.SetupConnections(path)
 
-		err := SetupICAPath(path, TestOwnerAddress)
-		suite.Require().NoError(err)
+	err := SetupICAPath(path, TestOwnerAddress)
+	suite.Require().NoError(err)
 
-		expectedPorts := []string{TestPortID}
+	expectedPorts := []string{TestPortID}
 
-		ports := suite.chainA.GetSimApp().ICAControllerKeeper.GetAllPorts(suite.chainA.GetContext())
-		suite.Require().Len(ports, len(expectedPorts))
-		suite.Require().Equal(expectedPorts, ports)
-	}
+	ports := suite.chainA.GetSimApp().ICAControllerKeeper.GetAllPorts(suite.chainA.GetContext())
+	suite.Require().Len(ports, len(expectedPorts))
+	suite.Require().Equal(expectedPorts, ports)
 }
 
 func (suite *KeeperTestSuite) TestGetInterchainAccountAddress() {
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		suite.SetupTest()
+	suite.SetupTest()
 
-		path := NewICAPath(suite.chainA, suite.chainB, ordering)
-		path.SetupConnections()
+	path := NewICAPath(suite.chainA, suite.chainB)
+	suite.coordinator.SetupConnections(path)
 
-		err := SetupICAPath(path, TestOwnerAddress)
-		suite.Require().NoError(err)
+	err := SetupICAPath(path, TestOwnerAddress)
+	suite.Require().NoError(err)
 
-		counterpartyPortID := path.EndpointA.ChannelConfig.PortID
+	counterpartyPortID := path.EndpointA.ChannelConfig.PortID
 
-		retrievedAddr, found := suite.chainA.GetSimApp().ICAControllerKeeper.GetInterchainAccountAddress(suite.chainA.GetContext(), ibctesting.FirstConnectionID, counterpartyPortID)
-		suite.Require().True(found)
-		suite.Require().NotEmpty(retrievedAddr)
+	retrievedAddr, found := suite.chainA.GetSimApp().ICAControllerKeeper.GetInterchainAccountAddress(suite.chainA.GetContext(), ibctesting.FirstConnectionID, counterpartyPortID)
+	suite.Require().True(found)
+	suite.Require().NotEmpty(retrievedAddr)
 
-		retrievedAddr, found = suite.chainA.GetSimApp().ICAControllerKeeper.GetInterchainAccountAddress(suite.chainA.GetContext(), "invalid conn", "invalid port")
-		suite.Require().False(found)
-		suite.Require().Empty(retrievedAddr)
-	}
+	retrievedAddr, found = suite.chainA.GetSimApp().ICAControllerKeeper.GetInterchainAccountAddress(suite.chainA.GetContext(), "invalid conn", "invalid port")
+	suite.Require().False(found)
+	suite.Require().Empty(retrievedAddr)
 }
 
 func (suite *KeeperTestSuite) TestGetAllActiveChannels() {
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		var (
-			expectedChannelID = "test-channel"
-			expectedPortID    = "test-port"
-		)
+	var (
+		expectedChannelID = "test-channel"
+		expectedPortID    = "test-port"
+	)
 
-		suite.SetupTest()
+	suite.SetupTest()
 
-		path := NewICAPath(suite.chainA, suite.chainB, ordering)
-		path.SetupConnections()
+	path := NewICAPath(suite.chainA, suite.chainB)
+	suite.coordinator.SetupConnections(path)
 
-		err := SetupICAPath(path, TestOwnerAddress)
-		suite.Require().NoError(err)
+	err := SetupICAPath(path, TestOwnerAddress)
+	suite.Require().NoError(err)
 
-		suite.chainA.GetSimApp().ICAControllerKeeper.SetActiveChannelID(suite.chainA.GetContext(), ibctesting.FirstConnectionID, expectedPortID, expectedChannelID)
+	suite.chainA.GetSimApp().ICAControllerKeeper.SetActiveChannelID(suite.chainA.GetContext(), ibctesting.FirstConnectionID, expectedPortID, expectedChannelID)
 
-		expectedChannels := []genesistypes.ActiveChannel{
-			{
-				ConnectionId:        ibctesting.FirstConnectionID,
-				PortId:              TestPortID,
-				ChannelId:           path.EndpointA.ChannelID,
-				IsMiddlewareEnabled: true,
-			},
-			{
-				ConnectionId:        ibctesting.FirstConnectionID,
-				PortId:              expectedPortID,
-				ChannelId:           expectedChannelID,
-				IsMiddlewareEnabled: false,
-			},
-		}
-
-		activeChannels := suite.chainA.GetSimApp().ICAControllerKeeper.GetAllActiveChannels(suite.chainA.GetContext())
-		suite.Require().Len(activeChannels, len(expectedChannels))
-		suite.Require().Equal(expectedChannels, activeChannels)
+	expectedChannels := []genesistypes.ActiveChannel{
+		{
+			ConnectionId:        ibctesting.FirstConnectionID,
+			PortId:              TestPortID,
+			ChannelId:           path.EndpointA.ChannelID,
+			IsMiddlewareEnabled: true,
+		},
+		{
+			ConnectionId:        ibctesting.FirstConnectionID,
+			PortId:              expectedPortID,
+			ChannelId:           expectedChannelID,
+			IsMiddlewareEnabled: false,
+		},
 	}
+
+	activeChannels := suite.chainA.GetSimApp().ICAControllerKeeper.GetAllActiveChannels(suite.chainA.GetContext())
+	suite.Require().Len(activeChannels, len(expectedChannels))
+	suite.Require().Equal(expectedChannels, activeChannels)
 }
 
 func (suite *KeeperTestSuite) TestGetAllInterchainAccounts() {
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		var (
-			expectedAccAddr = "test-acc-addr"
-			expectedPortID  = "test-port"
-		)
+	var (
+		expectedAccAddr = "test-acc-addr"
+		expectedPortID  = "test-port"
+	)
 
-		suite.SetupTest()
+	suite.SetupTest()
 
-		path := NewICAPath(suite.chainA, suite.chainB, ordering)
-		path.SetupConnections()
+	path := NewICAPath(suite.chainA, suite.chainB)
+	suite.coordinator.SetupConnections(path)
 
-		err := SetupICAPath(path, TestOwnerAddress)
-		suite.Require().NoError(err)
+	err := SetupICAPath(path, TestOwnerAddress)
+	suite.Require().NoError(err)
 
-		interchainAccAddr, exists := suite.chainB.GetSimApp().ICAHostKeeper.GetInterchainAccountAddress(suite.chainB.GetContext(), path.EndpointB.ConnectionID, path.EndpointA.ChannelConfig.PortID)
-		suite.Require().True(exists)
+	interchainAccAddr, exists := suite.chainB.GetSimApp().ICAHostKeeper.GetInterchainAccountAddress(suite.chainB.GetContext(), path.EndpointB.ConnectionID, path.EndpointA.ChannelConfig.PortID)
+	suite.Require().True(exists)
 
-		suite.chainA.GetSimApp().ICAControllerKeeper.SetInterchainAccountAddress(suite.chainA.GetContext(), ibctesting.FirstConnectionID, expectedPortID, expectedAccAddr)
+	suite.chainA.GetSimApp().ICAControllerKeeper.SetInterchainAccountAddress(suite.chainA.GetContext(), ibctesting.FirstConnectionID, expectedPortID, expectedAccAddr)
 
-		expectedAccounts := []genesistypes.RegisteredInterchainAccount{
-			{
-				ConnectionId:   ibctesting.FirstConnectionID,
-				PortId:         TestPortID,
-				AccountAddress: interchainAccAddr,
-			},
-			{
-				ConnectionId:   ibctesting.FirstConnectionID,
-				PortId:         expectedPortID,
-				AccountAddress: expectedAccAddr,
-			},
-		}
-
-		interchainAccounts := suite.chainA.GetSimApp().ICAControllerKeeper.GetAllInterchainAccounts(suite.chainA.GetContext())
-		suite.Require().Len(interchainAccounts, len(expectedAccounts))
-		suite.Require().Equal(expectedAccounts, interchainAccounts)
+	expectedAccounts := []genesistypes.RegisteredInterchainAccount{
+		{
+			ConnectionId:   ibctesting.FirstConnectionID,
+			PortId:         TestPortID,
+			AccountAddress: interchainAccAddr,
+		},
+		{
+			ConnectionId:   ibctesting.FirstConnectionID,
+			PortId:         expectedPortID,
+			AccountAddress: expectedAccAddr,
+		},
 	}
+
+	interchainAccounts := suite.chainA.GetSimApp().ICAControllerKeeper.GetAllInterchainAccounts(suite.chainA.GetContext())
+	suite.Require().Len(interchainAccounts, len(expectedAccounts))
+	suite.Require().Equal(expectedAccounts, interchainAccounts)
 }
 
 func (suite *KeeperTestSuite) TestIsActiveChannel() {
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		suite.SetupTest()
+	suite.SetupTest()
 
-		path := NewICAPath(suite.chainA, suite.chainB, ordering)
-		owner := TestOwnerAddress
-		path.SetupConnections()
+	path := NewICAPath(suite.chainA, suite.chainB)
+	owner := TestOwnerAddress
+	suite.coordinator.SetupConnections(path)
 
-		err := SetupICAPath(path, owner)
-		suite.Require().NoError(err)
-		portID := path.EndpointA.ChannelConfig.PortID
+	err := SetupICAPath(path, owner)
+	suite.Require().NoError(err)
+	portID := path.EndpointA.ChannelConfig.PortID
 
-		isActive := suite.chainA.GetSimApp().ICAControllerKeeper.IsActiveChannel(suite.chainA.GetContext(), ibctesting.FirstConnectionID, portID)
-		suite.Require().Equal(isActive, true)
-	}
+	isActive := suite.chainA.GetSimApp().ICAControllerKeeper.IsActiveChannel(suite.chainA.GetContext(), ibctesting.FirstConnectionID, portID)
+	suite.Require().Equal(isActive, true)
 }
 
 func (suite *KeeperTestSuite) TestSetInterchainAccountAddress() {
@@ -309,7 +301,7 @@ func (suite *KeeperTestSuite) TestSetAndGetParams() {
 	testCases := []struct {
 		name    string
 		input   types.Params
-		expPass bool // This is currently always true.
+		expPass bool
 	}{
 		// it is not possible to set invalid booleans
 		{"success: set params false", types.NewParams(false), true},
@@ -362,12 +354,13 @@ func (suite *KeeperTestSuite) TestWithICS4Wrapper() {
 	// test if the ics4 wrapper is the channel keeper initially
 	ics4Wrapper := suite.chainA.GetSimApp().ICAControllerKeeper.GetICS4Wrapper()
 
-	_, isChannelKeeper := ics4Wrapper.(*channelkeeper.Keeper)
-	suite.Require().True(isChannelKeeper)
-	suite.Require().IsType((*channelkeeper.Keeper)(nil), ics4Wrapper)
+	_, isChannelKeeper := ics4Wrapper.(channelkeeper.Keeper)
+	suite.Require().False(isChannelKeeper)
 
 	// set the ics4 wrapper to the channel keeper
-	suite.chainA.GetSimApp().ICAControllerKeeper.WithICS4Wrapper(nil)
+	suite.chainA.GetSimApp().ICAControllerKeeper.WithICS4Wrapper(suite.chainA.GetSimApp().IBCKeeper.ChannelKeeper)
 	ics4Wrapper = suite.chainA.GetSimApp().ICAControllerKeeper.GetICS4Wrapper()
-	suite.Require().Nil(ics4Wrapper)
+
+	_, isChannelKeeper = ics4Wrapper.(channelkeeper.Keeper)
+	suite.Require().True(isChannelKeeper)
 }

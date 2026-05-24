@@ -2,7 +2,6 @@ package types_test
 
 import (
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
@@ -10,23 +9,20 @@ import (
 	"github.com/stretchr/testify/require"
 	testifysuite "github.com/stretchr/testify/suite"
 
-	errorsmod "cosmossdk.io/errors"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
 
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
-	moduletestutil "github.com/cosmos/cosmos-sdk/types/module/testutil"
 
-	ibc "github.com/cosmos/ibc-go/v10/modules/core"
-	"github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
-	commitmenttypes "github.com/cosmos/ibc-go/v10/modules/core/23-commitment/types"
-	host "github.com/cosmos/ibc-go/v10/modules/core/24-host"
-	ibcerrors "github.com/cosmos/ibc-go/v10/modules/core/errors"
-	"github.com/cosmos/ibc-go/v10/modules/core/exported"
-	solomachine "github.com/cosmos/ibc-go/v10/modules/light-clients/06-solomachine"
-	ibctm "github.com/cosmos/ibc-go/v10/modules/light-clients/07-tendermint"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
+	"github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	commitmenttypes "github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	ibcerrors "github.com/cosmos/ibc-go/v8/modules/core/errors"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	solomachine "github.com/cosmos/ibc-go/v8/modules/light-clients/06-solomachine"
+	ibctm "github.com/cosmos/ibc-go/v8/modules/light-clients/07-tendermint"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
 type TypesTestSuite struct {
@@ -111,7 +107,7 @@ func (suite *TypesTestSuite) TestMsgCreateClient_ValidateBasic() {
 	cases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"valid - tendermint client",
@@ -120,7 +116,7 @@ func (suite *TypesTestSuite) TestMsgCreateClient_ValidateBasic() {
 				msg, err = types.NewMsgCreateClient(tendermintClient, suite.chainA.CurrentTMClientHeader().ConsensusState(), suite.chainA.SenderAccount.GetAddress().String())
 				suite.Require().NoError(err)
 			},
-			nil,
+			true,
 		},
 		{
 			"invalid tendermint client",
@@ -128,14 +124,14 @@ func (suite *TypesTestSuite) TestMsgCreateClient_ValidateBasic() {
 				msg, err = types.NewMsgCreateClient(&ibctm.ClientState{}, suite.chainA.CurrentTMClientHeader().ConsensusState(), suite.chainA.SenderAccount.GetAddress().String())
 				suite.Require().NoError(err)
 			},
-			errorsmod.Wrap(ibctm.ErrInvalidChainID, "chain id cannot be empty string"),
+			false,
 		},
 		{
 			"failed to unpack client",
 			func() {
 				msg.ClientState = nil
 			},
-			errorsmod.Wrap(ibcerrors.ErrUnpackAny, "protobuf Any message cannot be nil"),
+			false,
 		},
 		{
 			"failed to unpack consensus state",
@@ -145,14 +141,14 @@ func (suite *TypesTestSuite) TestMsgCreateClient_ValidateBasic() {
 				suite.Require().NoError(err)
 				msg.ConsensusState = nil
 			},
-			errorsmod.Wrap(ibcerrors.ErrUnpackAny, "protobuf Any message cannot be nil"),
+			false,
 		},
 		{
 			"invalid signer",
 			func() {
 				msg.Signer = ""
 			},
-			errorsmod.Wrapf(ibcerrors.ErrInvalidAddress, "string could not be parsed as address: empty address string is not allowed"),
+			false,
 		},
 		{
 			"valid - solomachine client",
@@ -161,7 +157,7 @@ func (suite *TypesTestSuite) TestMsgCreateClient_ValidateBasic() {
 				msg, err = types.NewMsgCreateClient(soloMachine.ClientState(), soloMachine.ConsensusState(), suite.chainA.SenderAccount.GetAddress().String())
 				suite.Require().NoError(err)
 			},
-			nil,
+			true,
 		},
 		{
 			"invalid solomachine client",
@@ -170,7 +166,7 @@ func (suite *TypesTestSuite) TestMsgCreateClient_ValidateBasic() {
 				msg, err = types.NewMsgCreateClient(&solomachine.ClientState{}, soloMachine.ConsensusState(), suite.chainA.SenderAccount.GetAddress().String())
 				suite.Require().NoError(err)
 			},
-			errorsmod.Wrap(types.ErrInvalidClient, "sequence cannot be 0"),
+			false,
 		},
 		{
 			"invalid solomachine consensus state",
@@ -179,7 +175,7 @@ func (suite *TypesTestSuite) TestMsgCreateClient_ValidateBasic() {
 				msg, err = types.NewMsgCreateClient(soloMachine.ClientState(), &solomachine.ConsensusState{}, suite.chainA.SenderAccount.GetAddress().String())
 				suite.Require().NoError(err)
 			},
-			errorsmod.Wrap(types.ErrInvalidConsensus, "timestamp cannot be 0"),
+			false,
 		},
 		{
 			"invalid - client state and consensus state client types do not match",
@@ -189,18 +185,17 @@ func (suite *TypesTestSuite) TestMsgCreateClient_ValidateBasic() {
 				msg, err = types.NewMsgCreateClient(tendermintClient, soloMachine.ConsensusState(), suite.chainA.SenderAccount.GetAddress().String())
 				suite.Require().NoError(err)
 			},
-			errorsmod.Wrap(types.ErrInvalidClientType, "client type for client state and consensus state do not match"),
+			false,
 		},
 	}
 
 	for _, tc := range cases {
 		tc.malleate()
 		err = msg.ValidateBasic()
-		if tc.expErr == nil {
+		if tc.expPass {
 			suite.Require().NoError(err, tc.name)
 		} else {
 			suite.Require().Error(err, tc.name)
-			suite.Require().ErrorIs(err, tc.expErr)
 		}
 	}
 }
@@ -265,14 +260,14 @@ func (suite *TypesTestSuite) TestMsgUpdateClient_ValidateBasic() {
 	cases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"invalid client-id",
 			func() {
 				msg.ClientId = ""
 			},
-			errorsmod.Wrapf(ibcerrors.ErrInvalidAddress, "string could not be parsed as address:  empty address string is not allowed"),
+			false,
 		},
 		{
 			"valid - tendermint header",
@@ -280,7 +275,7 @@ func (suite *TypesTestSuite) TestMsgUpdateClient_ValidateBasic() {
 				msg, err = types.NewMsgUpdateClient("tendermint", suite.chainA.CurrentTMClientHeader(), suite.chainA.SenderAccount.GetAddress().String())
 				suite.Require().NoError(err)
 			},
-			nil,
+			true,
 		},
 		{
 			"invalid tendermint header",
@@ -288,21 +283,21 @@ func (suite *TypesTestSuite) TestMsgUpdateClient_ValidateBasic() {
 				msg, err = types.NewMsgUpdateClient("tendermint", &ibctm.Header{}, suite.chainA.SenderAccount.GetAddress().String())
 				suite.Require().NoError(err)
 			},
-			errorsmod.Wrap(types.ErrInvalidHeader, "tendermint signed header cannot be nil"),
+			false,
 		},
 		{
 			"failed to unpack header",
 			func() {
 				msg.ClientMessage = nil
 			},
-			errorsmod.Wrap(ibcerrors.ErrUnpackAny, "protobuf Any message cannot be nil"),
+			false,
 		},
 		{
 			"invalid signer",
 			func() {
 				msg.Signer = ""
 			},
-			errorsmod.Wrapf(ibcerrors.ErrInvalidAddress, "string could not be parsed as address:  empty address string is not allowed"),
+			false,
 		},
 		{
 			"valid - solomachine header",
@@ -312,7 +307,7 @@ func (suite *TypesTestSuite) TestMsgUpdateClient_ValidateBasic() {
 
 				suite.Require().NoError(err)
 			},
-			nil,
+			true,
 		},
 		{
 			"invalid solomachine header",
@@ -320,18 +315,17 @@ func (suite *TypesTestSuite) TestMsgUpdateClient_ValidateBasic() {
 				msg, err = types.NewMsgUpdateClient("solomachine", &solomachine.Header{}, suite.chainA.SenderAccount.GetAddress().String())
 				suite.Require().NoError(err)
 			},
-			errorsmod.Wrap(types.ErrInvalidHeader, "timestamp cannot be zero"),
+			false,
 		},
 	}
 
 	for _, tc := range cases {
 		tc.malleate()
 		err = msg.ValidateBasic()
-		if tc.expErr == nil {
+		if tc.expPass {
 			suite.Require().NoError(err, tc.name)
 		} else {
 			suite.Require().Error(err, tc.name)
-			suite.Require().ErrorIs(err, tc.expErr)
 		}
 	}
 }
@@ -391,40 +385,40 @@ func (suite *TypesTestSuite) TestMsgUpgradeClient_ValidateBasic() {
 	cases := []struct {
 		name     string
 		malleate func(*types.MsgUpgradeClient)
-		expErr   error
+		expPass  bool
 	}{
 		{
 			name:     "success",
 			malleate: func(msg *types.MsgUpgradeClient) {},
-			expErr:   nil,
+			expPass:  true,
 		},
 		{
 			name: "client id empty",
 			malleate: func(msg *types.MsgUpgradeClient) {
 				msg.ClientId = ""
 			},
-			expErr: errorsmod.Wrap(host.ErrInvalidID, "protobuf Any message cannot be nil"),
+			expPass: false,
 		},
 		{
 			name: "invalid client id",
 			malleate: func(msg *types.MsgUpgradeClient) {
 				msg.ClientId = "invalid~chain/id"
 			},
-			expErr: errorsmod.Wrap(host.ErrInvalidID, "identifier invalid~chain/id cannot contain separator '/'"),
+			expPass: false,
 		},
 		{
 			name: "unpacking clientstate fails",
 			malleate: func(msg *types.MsgUpgradeClient) {
 				msg.ClientState = nil
 			},
-			expErr: errorsmod.Wrap(ibcerrors.ErrUnpackAny, "protobuf Any message cannot be nil"),
+			expPass: false,
 		},
 		{
 			name: "unpacking consensus state fails",
 			malleate: func(msg *types.MsgUpgradeClient) {
 				msg.ConsensusState = nil
 			},
-			expErr: errorsmod.Wrap(ibcerrors.ErrUnpackAny, "protobuf Any message cannot be nil"),
+			expPass: false,
 		},
 		{
 			name: "client and consensus type does not match",
@@ -434,28 +428,28 @@ func (suite *TypesTestSuite) TestMsgUpgradeClient_ValidateBasic() {
 				suite.Require().NoError(err)
 				msg.ConsensusState = soloConsensus
 			},
-			expErr: errorsmod.Wrap(types.ErrInvalidUpgradeClient, "consensus state's client-type does not match client. expected: 07-tendermint, got: 06-solomachine"),
+			expPass: false,
 		},
 		{
 			name: "empty client proof",
 			malleate: func(msg *types.MsgUpgradeClient) {
 				msg.ProofUpgradeClient = nil
 			},
-			expErr: errorsmod.Wrap(types.ErrInvalidUpgradeClient, "proof of upgrade client cannot be empty"),
+			expPass: false,
 		},
 		{
 			name: "empty consensus state proof",
 			malleate: func(msg *types.MsgUpgradeClient) {
 				msg.ProofUpgradeConsensusState = nil
 			},
-			expErr: errorsmod.Wrap(types.ErrInvalidUpgradeClient, "proof of upgrade consensus state cannot be empty"),
+			expPass: false,
 		},
 		{
 			name: "empty signer",
 			malleate: func(msg *types.MsgUpgradeClient) {
 				msg.Signer = "  "
 			},
-			expErr: errorsmod.Wrap(ibcerrors.ErrInvalidAddress, "string could not be parsed as address: empty address string is not allowed"),
+			expPass: false,
 		},
 	}
 
@@ -469,11 +463,10 @@ func (suite *TypesTestSuite) TestMsgUpgradeClient_ValidateBasic() {
 
 		tc.malleate(msg)
 		err = msg.ValidateBasic()
-		if tc.expErr == nil {
+		if tc.expPass {
 			suite.Require().NoError(err, "valid case %s failed", tc.name)
 		} else {
 			suite.Require().Error(err, "invalid case %s passed", tc.name)
-			suite.Require().ErrorIs(err, tc.expErr)
 		}
 	}
 }
@@ -499,10 +492,10 @@ func (suite *TypesTestSuite) TestMarshalMsgSubmitMisbehaviour() {
 		},
 		{
 			"tendermint client", func() {
-				height := types.NewHeight(0, uint64(suite.chainA.ProposedHeader.Height))
-				heightMinus1 := types.NewHeight(0, uint64(suite.chainA.ProposedHeader.Height)-1)
-				header1 := suite.chainA.CreateTMClientHeader(suite.chainA.ChainID, int64(height.RevisionHeight), heightMinus1, suite.chainA.ProposedHeader.Time, suite.chainA.Vals, suite.chainA.Vals, suite.chainA.Vals, suite.chainA.Signers)
-				header2 := suite.chainA.CreateTMClientHeader(suite.chainA.ChainID, int64(height.RevisionHeight), heightMinus1, suite.chainA.ProposedHeader.Time.Add(time.Minute), suite.chainA.Vals, suite.chainA.Vals, suite.chainA.Vals, suite.chainA.Signers)
+				height := types.NewHeight(0, uint64(suite.chainA.CurrentHeader.Height))
+				heightMinus1 := types.NewHeight(0, uint64(suite.chainA.CurrentHeader.Height)-1)
+				header1 := suite.chainA.CreateTMClientHeader(suite.chainA.ChainID, int64(height.RevisionHeight), heightMinus1, suite.chainA.CurrentHeader.Time, suite.chainA.Vals, suite.chainA.Vals, suite.chainA.Vals, suite.chainA.Signers)
+				header2 := suite.chainA.CreateTMClientHeader(suite.chainA.ChainID, int64(height.RevisionHeight), heightMinus1, suite.chainA.CurrentHeader.Time.Add(time.Minute), suite.chainA.Vals, suite.chainA.Vals, suite.chainA.Vals, suite.chainA.Signers)
 
 				misbehaviour := ibctm.NewMisbehaviour("tendermint", header1, header2)
 				msg, err = types.NewMsgSubmitMisbehaviour("tendermint", misbehaviour, suite.chainA.SenderAccount.GetAddress().String())
@@ -544,28 +537,28 @@ func (suite *TypesTestSuite) TestMsgSubmitMisbehaviour_ValidateBasic() {
 	cases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"invalid client-id",
 			func() {
 				msg.ClientId = ""
 			},
-			errorsmod.Wrapf(ibcerrors.ErrInvalidAddress, "string could not be parsed as address: empty address string is not allowed"),
+			false,
 		},
 		{
 			"valid - tendermint misbehaviour",
 			func() {
-				height := types.NewHeight(0, uint64(suite.chainA.ProposedHeader.Height))
-				heightMinus1 := types.NewHeight(0, uint64(suite.chainA.ProposedHeader.Height)-1)
-				header1 := suite.chainA.CreateTMClientHeader(suite.chainA.ChainID, int64(height.RevisionHeight), heightMinus1, suite.chainA.ProposedHeader.Time, suite.chainA.Vals, suite.chainA.Vals, suite.chainA.Vals, suite.chainA.Signers)
-				header2 := suite.chainA.CreateTMClientHeader(suite.chainA.ChainID, int64(height.RevisionHeight), heightMinus1, suite.chainA.ProposedHeader.Time.Add(time.Minute), suite.chainA.Vals, suite.chainA.Vals, suite.chainA.Vals, suite.chainA.Signers)
+				height := types.NewHeight(0, uint64(suite.chainA.CurrentHeader.Height))
+				heightMinus1 := types.NewHeight(0, uint64(suite.chainA.CurrentHeader.Height)-1)
+				header1 := suite.chainA.CreateTMClientHeader(suite.chainA.ChainID, int64(height.RevisionHeight), heightMinus1, suite.chainA.CurrentHeader.Time, suite.chainA.Vals, suite.chainA.Vals, suite.chainA.Vals, suite.chainA.Signers)
+				header2 := suite.chainA.CreateTMClientHeader(suite.chainA.ChainID, int64(height.RevisionHeight), heightMinus1, suite.chainA.CurrentHeader.Time.Add(time.Minute), suite.chainA.Vals, suite.chainA.Vals, suite.chainA.Vals, suite.chainA.Signers)
 
 				misbehaviour := ibctm.NewMisbehaviour("tendermint", header1, header2)
 				msg, err = types.NewMsgSubmitMisbehaviour("tendermint", misbehaviour, suite.chainA.SenderAccount.GetAddress().String())
 				suite.Require().NoError(err)
 			},
-			nil,
+			true,
 		},
 		{
 			"invalid tendermint misbehaviour",
@@ -573,21 +566,21 @@ func (suite *TypesTestSuite) TestMsgSubmitMisbehaviour_ValidateBasic() {
 				msg, err = types.NewMsgSubmitMisbehaviour("tendermint", &ibctm.Misbehaviour{}, suite.chainA.SenderAccount.GetAddress().String())
 				suite.Require().NoError(err)
 			},
-			errorsmod.Wrap(ibctm.ErrInvalidHeader, "misbehaviour Header1 cannot be nil"),
+			false,
 		},
 		{
 			"failed to unpack misbehaviourt",
 			func() {
 				msg.Misbehaviour = nil
 			},
-			errorsmod.Wrap(ibcerrors.ErrUnpackAny, "protobuf Any message cannot be nil"),
+			false,
 		},
 		{
 			"invalid signer",
 			func() {
 				msg.Signer = ""
 			},
-			errorsmod.Wrapf(ibcerrors.ErrInvalidAddress, "string could not be parsed as address:  empty address string is not allowed"),
+			false,
 		},
 		{
 			"valid - solomachine misbehaviour",
@@ -596,7 +589,7 @@ func (suite *TypesTestSuite) TestMsgSubmitMisbehaviour_ValidateBasic() {
 				msg, err = types.NewMsgSubmitMisbehaviour(soloMachine.ClientID, soloMachine.CreateMisbehaviour(), suite.chainA.SenderAccount.GetAddress().String())
 				suite.Require().NoError(err)
 			},
-			nil,
+			true,
 		},
 		{
 			"invalid solomachine misbehaviour",
@@ -604,27 +597,26 @@ func (suite *TypesTestSuite) TestMsgSubmitMisbehaviour_ValidateBasic() {
 				msg, err = types.NewMsgSubmitMisbehaviour("solomachine", &solomachine.Misbehaviour{}, suite.chainA.SenderAccount.GetAddress().String())
 				suite.Require().NoError(err)
 			},
-			errorsmod.Wrapf(types.ErrInvalidMisbehaviour, "sequence cannot be 0"),
+			false,
 		},
 		{
-			"client-id too short",
+			"client-id mismatch",
 			func() {
 				soloMachineMisbehaviour := ibctesting.NewSolomachine(suite.T(), suite.chainA.Codec, "solomachine", "", 2).CreateMisbehaviour()
-				msg, err = types.NewMsgSubmitMisbehaviour("externa", soloMachineMisbehaviour, suite.chainA.SenderAccount.GetAddress().String())
+				msg, err = types.NewMsgSubmitMisbehaviour("external", soloMachineMisbehaviour, suite.chainA.SenderAccount.GetAddress().String())
 				suite.Require().NoError(err)
 			},
-			errorsmod.Wrapf(host.ErrInvalidID, "identifier external has invalid length: 7, must be between 8-64 characters"),
+			false,
 		},
 	}
 
 	for _, tc := range cases {
 		tc.malleate()
 		err = msg.ValidateBasic()
-		if tc.expErr == nil {
+		if tc.expPass {
 			suite.Require().NoError(err, tc.name)
 		} else {
 			suite.Require().Error(err, tc.name)
-			suite.Require().ErrorIs(err, tc.expErr)
 		}
 	}
 }
@@ -683,9 +675,11 @@ func (suite *TypesTestSuite) TestMsgRecoverClientValidateBasic() {
 		tc.malleate()
 
 		err := msg.ValidateBasic()
-		if tc.expError == nil {
+		expPass := tc.expError == nil
+		if expPass {
 			suite.Require().NoError(err, "valid case %s failed", tc.name)
 		} else {
+			suite.Require().Error(err, "invalid case %s passed", tc.name)
 			suite.Require().ErrorIs(err, tc.expError, "invalid case %s passed", tc.name)
 		}
 	}
@@ -694,12 +688,12 @@ func (suite *TypesTestSuite) TestMsgRecoverClientValidateBasic() {
 // TestMsgRecoverClientGetSigners tests GetSigners for MsgRecoverClient
 func TestMsgRecoverClientGetSigners(t *testing.T) {
 	testCases := []struct {
-		name     string
-		address  sdk.AccAddress
-		expError error
+		name    string
+		address sdk.AccAddress
+		expPass bool
 	}{
-		{"success: valid address", sdk.AccAddress(ibctesting.TestAccAddress), nil},
-		{"failure: nil address", nil, fmt.Errorf("empty address string is not allowed")},
+		{"success: valid address", sdk.AccAddress(ibctesting.TestAccAddress), true},
+		{"failure: nil address", nil, false},
 	}
 
 	for _, tc := range testCases {
@@ -707,14 +701,12 @@ func TestMsgRecoverClientGetSigners(t *testing.T) {
 		msg := types.MsgRecoverClient{
 			Signer: tc.address.String(),
 		}
-		encodingCfg := moduletestutil.MakeTestEncodingConfig(ibc.AppModuleBasic{})
-		signers, _, err := encodingCfg.Codec.GetMsgV1Signers(&msg)
-		if tc.expError == nil {
-			require.NoError(t, err)
-			require.Equal(t, tc.address.Bytes(), signers[0])
+		if tc.expPass {
+			require.Equal(t, []sdk.AccAddress{tc.address}, msg.GetSigners())
 		} else {
-			require.Error(t, err)
-			require.Equal(t, err.Error(), tc.expError.Error())
+			require.Panics(t, func() {
+				msg.GetSigners()
+			})
 		}
 	}
 }
@@ -724,17 +716,17 @@ func (suite *TypesTestSuite) TestMsgIBCSoftwareUpgrade_NewMsgIBCSoftwareUpgrade(
 	testCases := []struct {
 		name                string
 		upgradedClientState exported.ClientState
-		expErr              error
+		expPass             bool
 	}{
 		{
 			"success",
 			ibctm.NewClientState(suite.chainA.ChainID, ibctesting.DefaultTrustLevel, ibctesting.TrustingPeriod, ibctesting.UnbondingPeriod, ibctesting.MaxClockDrift, clientHeight, commitmenttypes.GetSDKSpecs(), ibctesting.UpgradePath),
-			nil,
+			true,
 		},
 		{
 			"fail: failed to pack ClientState",
 			nil,
-			errorsmod.Wrap(ibcerrors.ErrPackAny, "cannot proto marshal <nil>"),
+			false,
 		},
 	}
 
@@ -749,7 +741,7 @@ func (suite *TypesTestSuite) TestMsgIBCSoftwareUpgrade_NewMsgIBCSoftwareUpgrade(
 			tc.upgradedClientState,
 		)
 
-		if tc.expErr == nil {
+		if tc.expPass {
 			suite.Require().NoError(err)
 			suite.Assert().Equal(ibctesting.TestAccAddress, msg.Signer)
 			suite.Assert().Equal(plan, msg.Plan)
@@ -758,32 +750,31 @@ func (suite *TypesTestSuite) TestMsgIBCSoftwareUpgrade_NewMsgIBCSoftwareUpgrade(
 			suite.Assert().Equal(tc.upgradedClientState, unpackedClientState)
 		} else {
 			suite.Require().True(errors.Is(err, ibcerrors.ErrPackAny))
-			suite.Require().ErrorIs(err, tc.expErr)
 		}
 	}
 }
 
 // TestMsgIBCSoftwareUpgrade_GetSigners tests GetSigners for MsgIBCSoftwareUpgrade
-func TestMsgIBCSoftwareUpgrade_GetSigners(t *testing.T) {
+func (suite *TypesTestSuite) TestMsgIBCSoftwareUpgrade_GetSigners() {
 	testCases := []struct {
 		name    string
 		address sdk.AccAddress
-		expErr  error
+		expPass bool
 	}{
 		{
 			"success: valid address",
 			sdk.AccAddress(ibctesting.TestAccAddress),
-			nil,
+			true,
 		},
 		{
 			"failure: nil address",
 			nil,
-			fmt.Errorf("empty address string is not allowed"),
+			false,
 		},
 	}
 
 	for _, tc := range testCases {
-		clientState := ibctm.NewClientState("testchain1-1", ibctesting.DefaultTrustLevel, ibctesting.TrustingPeriod, ibctesting.UnbondingPeriod, ibctesting.MaxClockDrift, clientHeight, commitmenttypes.GetSDKSpecs(), ibctesting.UpgradePath)
+		clientState := ibctm.NewClientState(suite.chainA.ChainID, ibctesting.DefaultTrustLevel, ibctesting.TrustingPeriod, ibctesting.UnbondingPeriod, ibctesting.MaxClockDrift, clientHeight, commitmenttypes.GetSDKSpecs(), ibctesting.UpgradePath)
 		plan := upgradetypes.Plan{
 			Name:   "upgrade IBC clients",
 			Height: 1000,
@@ -793,16 +784,12 @@ func TestMsgIBCSoftwareUpgrade_GetSigners(t *testing.T) {
 			plan,
 			clientState,
 		)
-		require.NoError(t, err)
+		suite.Require().NoError(err)
 
-		encodingCfg := moduletestutil.MakeTestEncodingConfig(ibc.AppModuleBasic{})
-		signers, _, err := encodingCfg.Codec.GetMsgV1Signers(msg)
-		if tc.expErr == nil {
-			require.NoError(t, err)
-			require.Equal(t, tc.address.Bytes(), signers[0])
+		if tc.expPass {
+			suite.Require().Equal([]sdk.AccAddress{tc.address}, msg.GetSigners())
 		} else {
-			require.Error(t, err)
-			require.Equal(t, err.Error(), tc.expErr.Error())
+			suite.Require().Panics(func() { msg.GetSigners() })
 		}
 	}
 }
@@ -867,8 +854,9 @@ func (suite *TypesTestSuite) TestMsgIBCSoftwareUpgrade_ValidateBasic() {
 		}
 
 		err = msg.ValidateBasic()
+		expPass := tc.expError == nil
 
-		if tc.expError == nil {
+		if expPass {
 			suite.Require().NoError(err)
 		}
 		if tc.expError != nil {
@@ -909,29 +897,29 @@ func (suite *TypesTestSuite) TestMarshalMsgIBCSoftwareUpgrade() {
 func (suite *TypesTestSuite) TestMsgUpdateParamsValidateBasic() {
 	signer := suite.chainA.App.GetIBCKeeper().GetAuthority()
 	testCases := []struct {
-		name   string
-		msg    *types.MsgUpdateParams
-		expErr error
+		name    string
+		msg     *types.MsgUpdateParams
+		expPass bool
 	}{
 		{
 			"success: valid signer and params",
 			types.NewMsgUpdateParams(signer, types.DefaultParams()),
-			nil,
+			true,
 		},
 		{
 			"success: valid signer empty params",
 			types.NewMsgUpdateParams(signer, types.Params{}),
-			nil,
+			true,
 		},
 		{
 			"failure: invalid signer address",
 			types.NewMsgUpdateParams("invalid", types.DefaultParams()),
-			errorsmod.Wrapf(ibcerrors.ErrInvalidAddress, "string could not be parsed as address: decoding bech32 failed: invalid bech32 string length 7"),
+			false,
 		},
 		{
 			"failure: invalid allowed client",
 			types.NewMsgUpdateParams(signer, types.NewParams("")),
-			fmt.Errorf("client type 0 cannot be blank"),
+			false,
 		},
 	}
 
@@ -939,11 +927,10 @@ func (suite *TypesTestSuite) TestMsgUpdateParamsValidateBasic() {
 		tc := tc
 		suite.Run(tc.name, func() {
 			err := tc.msg.ValidateBasic()
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err, "valid case %s failed", tc.name)
 			} else {
 				suite.Require().Error(err, "invalid case %s passed", tc.name)
-				suite.Require().Equal(tc.expErr.Error(), err.Error())
 			}
 		})
 	}
@@ -954,27 +941,26 @@ func TestMsgUpdateParamsGetSigners(t *testing.T) {
 	testCases := []struct {
 		name    string
 		address sdk.AccAddress
-		expErr  error
+		expPass bool
 	}{
-		{"success: valid address", sdk.AccAddress(ibctesting.TestAccAddress), nil},
-		{"failure: nil address", nil, fmt.Errorf("empty address string is not allowed")},
+		{"success: valid address", sdk.AccAddress(ibctesting.TestAccAddress), true},
+		{"failure: nil address", nil, false},
 	}
 
 	for _, tc := range testCases {
 		tc := tc
-
-		msg := types.MsgUpdateParams{
-			Signer: tc.address.String(),
-			Params: types.DefaultParams(),
-		}
-		encodingCfg := moduletestutil.MakeTestEncodingConfig(ibc.AppModuleBasic{})
-		signers, _, err := encodingCfg.Codec.GetMsgV1Signers(&msg)
-		if tc.expErr == nil {
-			require.NoError(t, err)
-			require.Equal(t, tc.address.Bytes(), signers[0])
-		} else {
-			require.Error(t, err)
-			require.Equal(t, err.Error(), tc.expErr.Error())
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			msg := types.MsgUpdateParams{
+				Signer: tc.address.String(),
+				Params: types.DefaultParams(),
+			}
+			if tc.expPass {
+				require.Equal(t, []sdk.AccAddress{tc.address}, msg.GetSigners())
+			} else {
+				require.Panics(t, func() {
+					msg.GetSigners()
+				})
+			}
+		})
 	}
 }

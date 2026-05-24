@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/base64"
 	"fmt"
 	"os"
 	"strconv"
@@ -20,9 +19,8 @@ import (
 	govcli "github.com/cosmos/cosmos-sdk/x/gov/client/cli"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 
-	"github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
-	clienttypesv2 "github.com/cosmos/ibc-go/v10/modules/core/02-client/v2/types"
-	"github.com/cosmos/ibc-go/v10/modules/core/exported"
+	"github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
 )
 
 const FlagAuthority = "authority"
@@ -80,40 +78,6 @@ func newCreateClientCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-
-			return tx.GenerateOrBroadcastTxCLI(clientCtx, cmd.Flags(), msg)
-		},
-	}
-
-	flags.AddTxFlagsToCmd(cmd)
-	return cmd
-}
-
-func newAddCounterpartyCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "add-counterparty [client-id] [counterparty-client-id] [merkle-prefix...]",
-		Short:   "add counterparty to client",
-		Example: fmt.Sprintf("%s tx ibc %s add-counterparty 07-tendermint-0 client-0 \"aWJj\" \"\"", version.AppName, types.SubModuleName),
-		Args:    cobra.MinimumNArgs(3),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			clientCtx, err := client.GetClientTxContext(cmd)
-			if err != nil {
-				return err
-			}
-
-			clientID := args[0]
-			counterpartyClientID := args[1]
-
-			var merklePrefix [][]byte
-			for _, base64EncodedPathPart := range args[2:] {
-				pathPart, err := base64.StdEncoding.DecodeString(base64EncodedPathPart)
-				if err != nil {
-					return err
-				}
-				merklePrefix = append(merklePrefix, pathPart)
-			}
-
-			msg := clienttypesv2.NewMsgRegisterCounterparty(clientID, merklePrefix, counterpartyClientID, clientCtx.GetFromAddress().String())
 
 			return tx.GenerateOrBroadcastTxCLI(clientCtx, cmd.Flags(), msg)
 		},
@@ -265,10 +229,10 @@ func newUpgradeClientCmd() *cobra.Command {
 				}
 			}
 
-			upgradeClientProof := []byte(args[3])
-			upgradeConsensusProof := []byte(args[4])
+			proofUpgradeClient := []byte(args[3])
+			proofUpgradeConsensus := []byte(args[4])
 
-			msg, err := types.NewMsgUpgradeClient(clientID, clientState, consensusState, upgradeClientProof, upgradeConsensusProof, clientCtx.GetFromAddress().String())
+			msg, err := types.NewMsgUpgradeClient(clientID, clientState, consensusState, proofUpgradeClient, proofUpgradeConsensus, clientCtx.GetFromAddress().String())
 			if err != nil {
 				return err
 			}

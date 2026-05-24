@@ -1,12 +1,10 @@
 package solomachine_test
 
 import (
-	"errors"
-
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	"github.com/cosmos/cosmos-sdk/types/tx/signing"
 
-	solomachine "github.com/cosmos/ibc-go/v10/modules/light-clients/06-solomachine"
+	solomachine "github.com/cosmos/ibc-go/v8/modules/light-clients/06-solomachine"
 )
 
 func (suite *SoloMachineTestSuite) TestVerifySignature() {
@@ -25,31 +23,31 @@ func (suite *SoloMachineTestSuite) TestVerifySignature() {
 		name      string
 		publicKey cryptotypes.PubKey
 		sigData   signing.SignatureData
-		expErr    error
+		expPass   bool
 	}{
 		{
 			"single signature with regular public key",
 			suite.solomachine.PublicKey,
 			singleSigData,
-			nil,
+			true,
 		},
 		{
 			"multi signature with multisig public key",
 			suite.solomachineMulti.PublicKey,
 			multiSigData,
-			nil,
+			true,
 		},
 		{
 			"single signature with multisig public key",
 			suite.solomachineMulti.PublicKey,
 			singleSigData,
-			errors.New("invalid signature data type, expected *signing.MultiSignatureData, got *signing.MultiSignatureData: signature verification failed"),
+			false,
 		},
 		{
 			"multi signature with regular public key",
 			suite.solomachine.PublicKey,
 			multiSigData,
-			errors.New("invalid signature data type, expected *signing.SingleSignatureData, got *signing.SingleSignatureData: signature verification failed"),
+			false,
 		},
 	}
 
@@ -59,11 +57,10 @@ func (suite *SoloMachineTestSuite) TestVerifySignature() {
 		suite.Run(tc.name, func() {
 			err := solomachine.VerifySignature(tc.publicKey, signBytes, tc.sigData)
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err)
 			} else {
 				suite.Require().Error(err)
-				suite.Require().ErrorContains(err, tc.expErr.Error())
 			}
 		})
 	}

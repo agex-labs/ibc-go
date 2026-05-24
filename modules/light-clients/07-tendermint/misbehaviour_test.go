@@ -1,19 +1,17 @@
 package tendermint_test
 
 import (
-	"errors"
 	"time"
 
-	errorsmod "cosmossdk.io/errors"
-
 	"github.com/cometbft/cometbft/crypto/tmhash"
-	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
-	cmttypes "github.com/cometbft/cometbft/types"
+	tmproto "github.com/cometbft/cometbft/proto/tendermint/types"
+	tmtypes "github.com/cometbft/cometbft/types"
 
-	clienttypes "github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
-	"github.com/cosmos/ibc-go/v10/modules/core/exported"
-	ibctm "github.com/cosmos/ibc-go/v10/modules/light-clients/07-tendermint"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	ibctm "github.com/cosmos/ibc-go/v8/modules/light-clients/07-tendermint"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
+	ibctestingmock "github.com/cosmos/ibc-go/v8/testing/mock"
 )
 
 func (suite *TendermintTestSuite) TestMisbehaviour() {
@@ -29,21 +27,21 @@ func (suite *TendermintTestSuite) TestMisbehaviour() {
 }
 
 func (suite *TendermintTestSuite) TestMisbehaviourValidateBasic() {
-	altPrivVal := cmttypes.NewMockPV()
+	altPrivVal := ibctestingmock.NewPV()
 	altPubKey, err := altPrivVal.GetPubKey()
 	suite.Require().NoError(err)
 
 	revisionHeight := int64(height.RevisionHeight)
 
-	altVal := cmttypes.NewValidator(altPubKey, revisionHeight)
+	altVal := tmtypes.NewValidator(altPubKey, revisionHeight)
 
 	// Create alternative validator set with only altVal
-	altValSet := cmttypes.NewValidatorSet([]*cmttypes.Validator{altVal})
+	altValSet := tmtypes.NewValidatorSet([]*tmtypes.Validator{altVal})
 
 	// Create signer array and ensure it is in same order as bothValSet
 	bothValSet, bothSigners := getBothSigners(suite, altVal, altPrivVal)
 
-	altSignerArr := []cmttypes.PrivValidator{altPrivVal}
+	altSignerArr := []tmtypes.PrivValidator{altPrivVal}
 
 	heightMinus1 := clienttypes.NewHeight(0, height.RevisionHeight-1)
 
@@ -51,7 +49,7 @@ func (suite *TendermintTestSuite) TestMisbehaviourValidateBasic() {
 		name                 string
 		misbehaviour         *ibctm.Misbehaviour
 		malleateMisbehaviour func(misbehaviour *ibctm.Misbehaviour) error
-		expErr               error
+		expPass              bool
 	}{
 		{
 			"valid fork misbehaviour, two headers at same height have different time",
@@ -61,7 +59,7 @@ func (suite *TendermintTestSuite) TestMisbehaviourValidateBasic() {
 				ClientId: clientID,
 			},
 			func(misbehaviour *ibctm.Misbehaviour) error { return nil },
-			nil,
+			true,
 		},
 		{
 			"valid time misbehaviour, both headers at different heights are at same time",
@@ -71,19 +69,19 @@ func (suite *TendermintTestSuite) TestMisbehaviourValidateBasic() {
 				ClientId: clientID,
 			},
 			func(misbehaviour *ibctm.Misbehaviour) error { return nil },
-			nil,
+			true,
 		},
 		{
 			"misbehaviour Header1 is nil",
 			ibctm.NewMisbehaviour(clientID, nil, suite.header),
 			func(m *ibctm.Misbehaviour) error { return nil },
-			errorsmod.Wrap(ibctm.ErrInvalidHeader, "misbehaviour Header1 cannot be nil"),
+			false,
 		},
 		{
 			"misbehaviour Header2 is nil",
 			ibctm.NewMisbehaviour(clientID, suite.header, nil),
 			func(m *ibctm.Misbehaviour) error { return nil },
-			errorsmod.Wrap(ibctm.ErrInvalidHeader, "misbehaviour Header2 cannot be nil"),
+			false,
 		},
 		{
 			"valid misbehaviour with different trusted headers",
@@ -93,7 +91,7 @@ func (suite *TendermintTestSuite) TestMisbehaviourValidateBasic() {
 				ClientId: clientID,
 			},
 			func(misbehaviour *ibctm.Misbehaviour) error { return nil },
-			nil,
+			true,
 		},
 		{
 			"trusted height is 0 in Header1",
@@ -103,7 +101,7 @@ func (suite *TendermintTestSuite) TestMisbehaviourValidateBasic() {
 				ClientId: clientID,
 			},
 			func(misbehaviour *ibctm.Misbehaviour) error { return nil },
-			errorsmod.Wrap(ibctm.ErrInvalidHeaderHeight, "misbehaviour Header1 cannot have zero revision height"),
+			false,
 		},
 		{
 			"trusted height is 0 in Header2",
@@ -113,7 +111,7 @@ func (suite *TendermintTestSuite) TestMisbehaviourValidateBasic() {
 				ClientId: clientID,
 			},
 			func(misbehaviour *ibctm.Misbehaviour) error { return nil },
-			errorsmod.Wrap(ibctm.ErrInvalidHeaderHeight, "misbehaviour Header2 cannot have zero revision height"),
+			false,
 		},
 		{
 			"trusted valset is nil in Header1",
@@ -123,7 +121,7 @@ func (suite *TendermintTestSuite) TestMisbehaviourValidateBasic() {
 				ClientId: clientID,
 			},
 			func(misbehaviour *ibctm.Misbehaviour) error { return nil },
-			errorsmod.Wrap(ibctm.ErrInvalidValidatorSet, "trusted validator set in Header1 cannot be empty"),
+			false,
 		},
 		{
 			"trusted valset is nil in Header2",
@@ -133,7 +131,7 @@ func (suite *TendermintTestSuite) TestMisbehaviourValidateBasic() {
 				ClientId: clientID,
 			},
 			func(misbehaviour *ibctm.Misbehaviour) error { return nil },
-			errorsmod.Wrap(ibctm.ErrInvalidValidatorSet, "trusted validator set in Header2 cannot be empty"),
+			false,
 		},
 		{
 			"invalid client ID ",
@@ -143,7 +141,7 @@ func (suite *TendermintTestSuite) TestMisbehaviourValidateBasic() {
 				ClientId: "GAIA",
 			},
 			func(misbehaviour *ibctm.Misbehaviour) error { return nil },
-			errors.New("identifier GAIA has invalid length"),
+			false,
 		},
 		{
 			"chainIDs do not match",
@@ -153,7 +151,7 @@ func (suite *TendermintTestSuite) TestMisbehaviourValidateBasic() {
 				ClientId: clientID,
 			},
 			func(misbehaviour *ibctm.Misbehaviour) error { return nil },
-			errorsmod.Wrap(clienttypes.ErrInvalidMisbehaviour, "headers must have identical chainIDs"),
+			false,
 		},
 		{
 			"header2 height is greater",
@@ -163,7 +161,7 @@ func (suite *TendermintTestSuite) TestMisbehaviourValidateBasic() {
 				ClientId: clientID,
 			},
 			func(misbehaviour *ibctm.Misbehaviour) error { return nil },
-			errors.New("Header1 height is less than Header2 height"),
+			false,
 		},
 		{
 			"header 1 doesn't have 2/3 majority",
@@ -174,17 +172,17 @@ func (suite *TendermintTestSuite) TestMisbehaviourValidateBasic() {
 			},
 			func(misbehaviour *ibctm.Misbehaviour) error {
 				// voteSet contains only altVal which is less than 2/3 of total power (height/1height)
-				wrongVoteSet := cmttypes.NewVoteSet(chainID, int64(misbehaviour.Header1.GetHeight().GetRevisionHeight()), 1, cmtproto.PrecommitType, altValSet)
-				blockID, err := cmttypes.BlockIDFromProto(&misbehaviour.Header1.Commit.BlockID)
+				wrongVoteSet := tmtypes.NewVoteSet(chainID, int64(misbehaviour.Header1.GetHeight().GetRevisionHeight()), 1, tmproto.PrecommitType, altValSet)
+				blockID, err := tmtypes.BlockIDFromProto(&misbehaviour.Header1.Commit.BlockID)
 				if err != nil {
 					return err
 				}
 
-				extCommit, err := cmttypes.MakeExtCommit(*blockID, int64(misbehaviour.Header2.GetHeight().GetRevisionHeight()), misbehaviour.Header1.Commit.Round, wrongVoteSet, altSignerArr, suite.now, false)
+				extCommit, err := tmtypes.MakeExtCommit(*blockID, int64(misbehaviour.Header2.GetHeight().GetRevisionHeight()), misbehaviour.Header1.Commit.Round, wrongVoteSet, altSignerArr, suite.now, false)
 				misbehaviour.Header1.Commit = extCommit.ToCommit().ToProto()
 				return err
 			},
-			errors.New("validator set did not commit to header"),
+			false,
 		},
 		{
 			"header 2 doesn't have 2/3 majority",
@@ -195,17 +193,17 @@ func (suite *TendermintTestSuite) TestMisbehaviourValidateBasic() {
 			},
 			func(misbehaviour *ibctm.Misbehaviour) error {
 				// voteSet contains only altVal which is less than 2/3 of total power (height/1height)
-				wrongVoteSet := cmttypes.NewVoteSet(chainID, int64(misbehaviour.Header2.GetHeight().GetRevisionHeight()), 1, cmtproto.PrecommitType, altValSet)
-				blockID, err := cmttypes.BlockIDFromProto(&misbehaviour.Header2.Commit.BlockID)
+				wrongVoteSet := tmtypes.NewVoteSet(chainID, int64(misbehaviour.Header2.GetHeight().GetRevisionHeight()), 1, tmproto.PrecommitType, altValSet)
+				blockID, err := tmtypes.BlockIDFromProto(&misbehaviour.Header2.Commit.BlockID)
 				if err != nil {
 					return err
 				}
 
-				extCommit, err := cmttypes.MakeExtCommit(*blockID, int64(misbehaviour.Header2.GetHeight().GetRevisionHeight()), misbehaviour.Header2.Commit.Round, wrongVoteSet, altSignerArr, suite.now, false)
+				extCommit, err := tmtypes.MakeExtCommit(*blockID, int64(misbehaviour.Header2.GetHeight().GetRevisionHeight()), misbehaviour.Header2.Commit.Round, wrongVoteSet, altSignerArr, suite.now, false)
 				misbehaviour.Header2.Commit = extCommit.ToCommit().ToProto()
 				return err
 			},
-			errors.New("validator set did not commit to header"),
+			false,
 		},
 		{
 			"validators sign off on wrong commit",
@@ -219,7 +217,7 @@ func (suite *TendermintTestSuite) TestMisbehaviourValidateBasic() {
 				misbehaviour.Header2.Commit.BlockID = tmBlockID.ToProto()
 				return nil
 			},
-			errors.New("header 2 failed validation"),
+			false,
 		},
 	}
 
@@ -229,13 +227,11 @@ func (suite *TendermintTestSuite) TestMisbehaviourValidateBasic() {
 		suite.Run(tc.name, func() {
 			err := tc.malleateMisbehaviour(tc.misbehaviour)
 			suite.Require().NoError(err)
-			err = tc.misbehaviour.ValidateBasic()
 
-			if tc.expErr == nil {
-				suite.Require().NoError(err, "valid test case %d failed: %s", i, tc.name)
+			if tc.expPass {
+				suite.Require().NoError(tc.misbehaviour.ValidateBasic(), "valid test case %d failed: %s", i, tc.name)
 			} else {
-				suite.Require().Error(err, "invalid test case %d passed: %s", i, tc.name)
-				suite.Require().ErrorContains(err, tc.expErr.Error())
+				suite.Require().Error(tc.misbehaviour.ValidateBasic(), "invalid test case %d passed: %s", i, tc.name)
 			}
 		})
 	}

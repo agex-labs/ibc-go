@@ -4,12 +4,10 @@ import (
 	"strconv"
 	"strings"
 
-	sdk "github.com/cosmos/cosmos-sdk/types"
+	errorsmod "cosmossdk.io/errors"
 
-	channeltypes "github.com/cosmos/ibc-go/v10/modules/core/04-channel/types"
-	porttypes "github.com/cosmos/ibc-go/v10/modules/core/05-port/types"
-	"github.com/cosmos/ibc-go/v10/modules/core/api"
-	ibcexported "github.com/cosmos/ibc-go/v10/modules/core/exported"
+	porttypes "github.com/cosmos/ibc-go/v8/modules/core/05-port/types"
+	ibcexported "github.com/cosmos/ibc-go/v8/modules/core/exported"
 )
 
 /*
@@ -50,13 +48,6 @@ type CallbacksCompatibleModule interface {
 	porttypes.PacketDataUnmarshaler
 }
 
-// CallbacksCompatibleModuleV2 is an interface that combines the IBCModuleV2 and PacketDataUnmarshaler
-// interfaces to assert that the underlying application supports both.
-type CallbacksCompatibleModuleV2 interface {
-	api.IBCModule
-	api.PacketDataUnmarshaler
-}
-
 // CallbackData is the callback data parsed from the packet.
 type CallbackData struct {
 	// CallbackAddress is the address of the callback actor.
@@ -72,66 +63,53 @@ type CallbackData struct {
 	// execution fails due to out of gas.
 	// This parameter is only used in event emissions, or logging.
 	CommitGasLimit uint64
-	// ApplicationVersion is the base application version.
-	ApplicationVersion string
 }
 
 // GetSourceCallbackData parses the packet data and returns the source callback data.
 func GetSourceCallbackData(
-	ctx sdk.Context,
 	packetDataUnmarshaler porttypes.PacketDataUnmarshaler,
-	packet channeltypes.Packet,
-	maxGas uint64,
-) (CallbackData, bool, error) {
-	packetData, version, err := packetDataUnmarshaler.UnmarshalPacketData(ctx, packet.GetSourcePort(), packet.GetSourceChannel(), packet.GetData())
-	if err != nil {
-		return CallbackData{}, false, nil
-	}
-
-	return GetCallbackData(packetData, version, packet.GetSourcePort(), ctx.GasMeter().GasRemaining(), maxGas, SourceCallbackKey)
+	data []byte, srcPortID string, remainingGas uint64, maxGas uint64,
+) (CallbackData, error) {
+	return getCallbackData(packetDataUnmarshaler, data, srcPortID, remainingGas, maxGas, SourceCallbackKey)
 }
 
 // GetDestCallbackData parses the packet data and returns the destination callback data.
 func GetDestCallbackData(
-	ctx sdk.Context,
 	packetDataUnmarshaler porttypes.PacketDataUnmarshaler,
-	packet channeltypes.Packet, maxGas uint64,
-) (CallbackData, bool, error) {
-	packetData, version, err := packetDataUnmarshaler.UnmarshalPacketData(ctx, packet.GetDestPort(), packet.GetDestChannel(), packet.GetData())
-	if err != nil {
-		return CallbackData{}, false, nil
-	}
-
-	return GetCallbackData(packetData, version, packet.GetSourcePort(), ctx.GasMeter().GasRemaining(), maxGas, DestinationCallbackKey)
+	data []byte, srcPortID string, remainingGas, maxGas uint64,
+) (CallbackData, error) {
+	return getCallbackData(packetDataUnmarshaler, data, srcPortID, remainingGas, maxGas, DestinationCallbackKey)
 }
 
-// GetCallbackData parses the packet data and returns the callback data.
-// If the packet data does not have callback data set, it will return false for `isCbPacket` and an error.
-// If the packet data does have callback data set but the callback data is malformed,
-// it will return true for `isCbPacket` and an error
+// getCallbackData parses the packet data and returns the callback data.
 // It also checks that the remaining gas is greater than the gas limit specified in the packet data.
 // The addressGetter and gasLimitGetter functions are used to retrieve the callback
 // address and gas limit from the callback data.
-func GetCallbackData(
-	packetData interface{},
-	version, srcPortID string,
-	remainingGas, maxGas uint64,
-	callbackKey string,
-) (cbData CallbackData, isCbPacket bool, err error) {
+func getCallbackData(
+	packetDataUnmarshaler porttypes.PacketDataUnmarshaler,
+	data []byte, srcPortID string, remainingGas,
+	maxGas uint64, callbackKey string,
+) (CallbackData, error) {
+	// unmarshal packet data
+	packetData, err := packetDataUnmarshaler.UnmarshalPacketData(data)
+	if err != nil {
+		return CallbackData{}, errorsmod.Wrap(ErrCannotUnmarshalPacketData, err.Error())
+	}
+
 	packetDataProvider, ok := packetData.(ibcexported.PacketDataProvider)
 	if !ok {
-		return CallbackData{}, false, ErrNotPacketDataProvider
+		return CallbackData{}, ErrNotPacketDataProvider
 	}
 
 	callbackData, ok := packetDataProvider.GetCustomPacketData(callbackKey).(map[string]interface{})
 	if callbackData == nil || !ok {
-		return CallbackData{}, false, ErrCallbackKeyNotFound
+		return CallbackData{}, ErrCallbackKeyNotFound
 	}
 
 	// get the callback address from the callback data
 	callbackAddress := getCallbackAddress(callbackData)
 	if strings.TrimSpace(callbackAddress) == "" {
-		return CallbackData{}, true, ErrCallbackAddressNotFound
+		return CallbackData{}, ErrCallbackAddressNotFound
 	}
 
 	// retrieve packet sender from packet data if possible and if needed
@@ -147,12 +125,11 @@ func GetCallbackData(
 	executionGasLimit, commitGasLimit := computeExecAndCommitGasLimit(callbackData, remainingGas, maxGas)
 
 	return CallbackData{
-		CallbackAddress:    callbackAddress,
-		ExecutionGasLimit:  executionGasLimit,
-		SenderAddress:      packetSender,
-		CommitGasLimit:     commitGasLimit,
-		ApplicationVersion: version,
-	}, true, nil
+		CallbackAddress:   callbackAddress,
+		ExecutionGasLimit: executionGasLimit,
+		SenderAddress:     packetSender,
+		CommitGasLimit:    commitGasLimit,
+	}, nil
 }
 
 func computeExecAndCommitGasLimit(callbackData map[string]interface{}, remainingGas, maxGas uint64) (uint64, uint64) {

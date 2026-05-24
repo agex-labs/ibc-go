@@ -1,7 +1,7 @@
 ---
 title: Relayer
 sidebar_label: Relayer
-sidebar_position: 8
+sidebar_position: 7
 slug: /ibc/relayer
 ---
 
@@ -50,4 +50,4 @@ piece of information needed to relay a packet.
 ## Example Implementations
 
 - [Golang Relayer](https://github.com/cosmos/relayer)
-- [Hermes](https://github.com/informalsystems/hermes)
+- [Hermes](https://github.com/informalsystems/ibc-rs/tree/master/crates/relayer)

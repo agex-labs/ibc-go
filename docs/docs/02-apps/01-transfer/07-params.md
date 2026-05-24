@@ -26,7 +26,7 @@ To prevent a single token from being transferred from the chain, set the `SendEn
 - For Cosmos SDK v0.46.x or earlier, set the bank module's [`SendEnabled` parameter](https://github.com/cosmos/cosmos-sdk/blob/release/v0.46.x/x/bank/spec/05_params.md#sendenabled) for the denomination to `false`.
 - For Cosmos SDK versions above v0.46.x, set the bank module's `SendEnabled` entry for the denomination to `false` using `MsgSetSendEnabled` as a governance proposal.
 
-:::warning
+::: warning
 Doing so will prevent the token from being transferred between any accounts in the blockchain.
 :::
 
@@ -39,7 +39,7 @@ To prevent a single token from being transferred to the chain, set the `ReceiveE
 - For Cosmos SDK v0.46.x or earlier, set the bank module's [`SendEnabled` parameter](https://github.com/cosmos/cosmos-sdk/blob/release/v0.46.x/x/bank/spec/05_params.md#sendenabled) for the denomination to `false`.
 - For Cosmos SDK versions above v0.46.x, set the bank module's `SendEnabled` entry for the denomination to `false` using `MsgSetSendEnabled` as a governance proposal.
 
-:::warning
+::: warning
 Doing so will prevent the token from being transferred between any accounts in the blockchain.
 :::
 
@@ -79,7 +79,7 @@ To change the parameter values, you must make a governance proposal that execute
 
 // MsgUpdateParams is the Msg/UpdateParams request type.
 message MsgUpdateParams {
-  // signer address (it may be the address that controls the module, which defaults to x/gov unless overwritten).
+  // signer address (it may be the the address that controls the module, which defaults to x/gov unless overwritten).
   string signer = 1;
 
   // params defines the transfer parameters to update.

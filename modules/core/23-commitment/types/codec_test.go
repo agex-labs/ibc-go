@@ -1,41 +1,43 @@
 package types_test
 
 import (
-	"fmt"
-
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	moduletestutil "github.com/cosmos/cosmos-sdk/types/module/testutil"
 
-	ibc "github.com/cosmos/ibc-go/v10/modules/core"
-	"github.com/cosmos/ibc-go/v10/modules/core/23-commitment/types"
-	"github.com/cosmos/ibc-go/v10/modules/core/23-commitment/types/v2"
+	ibc "github.com/cosmos/ibc-go/v8/modules/core"
+	"github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
 )
 
 func (suite *MerkleTestSuite) TestCodecTypeRegistration() {
 	testCases := []struct {
 		name    string
 		typeURL string
-		expErr  error
+		expPass bool
 	}{
 		{
 			"success: MerkleRoot",
 			sdk.MsgTypeURL(&types.MerkleRoot{}),
-			nil,
+			true,
 		},
 		{
 			"success: MerklePrefix",
 			sdk.MsgTypeURL(&types.MerklePrefix{}),
-			nil,
+			true,
 		},
 		{
 			"success: MerklePath",
-			sdk.MsgTypeURL(&v2.MerklePath{}),
-			nil,
+			sdk.MsgTypeURL(&types.MerklePath{}),
+			true,
+		},
+		{
+			"success: MerkleProof",
+			sdk.MsgTypeURL(&types.MerkleProof{}),
+			true,
 		},
 		{
 			"type not registered on codec",
 			"ibc.invalid.MsgTypeURL",
-			fmt.Errorf("unable to resolve type URL ibc.invalid.MsgTypeURL"),
+			false,
 		},
 	}
 
@@ -46,12 +48,12 @@ func (suite *MerkleTestSuite) TestCodecTypeRegistration() {
 			encodingCfg := moduletestutil.MakeTestEncodingConfig(ibc.AppModuleBasic{})
 			msg, err := encodingCfg.Codec.InterfaceRegistry().Resolve(tc.typeURL)
 
-			if tc.expErr == nil {
-				suite.NotNil(msg)
+			if tc.expPass {
+				suite.Require().NotNil(msg)
 				suite.Require().NoError(err)
 			} else {
-				suite.Nil(msg)
-				suite.Require().ErrorContains(err, tc.expErr.Error())
+				suite.Require().Nil(msg)
+				suite.Require().Error(err)
 			}
 		})
 	}

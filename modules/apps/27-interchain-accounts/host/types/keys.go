@@ -1,8 +1,6 @@
 package types
 
 import (
-	"slices"
-
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
@@ -27,5 +25,11 @@ func ContainsMsgType(allowMsgs []string, msg sdk.Msg) bool {
 		return true
 	}
 
-	return slices.Contains(allowMsgs, sdk.MsgTypeURL(msg))
+	for _, v := range allowMsgs {
+		if v == sdk.MsgTypeURL(msg) {
+			return true
+		}
+	}
+
+	return false
 }

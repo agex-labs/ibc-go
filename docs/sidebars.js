@@ -33,7 +33,7 @@ const sidebars = {
         },
         {
           type: "link",
-          label: "Developer Portal",
+          label: "Tutorials",
           href: "https://tutorials.cosmos.network",
         },
         {

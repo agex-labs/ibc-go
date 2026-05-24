@@ -3,19 +3,12 @@ package keeper_test
 import (
 	"fmt"
 
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-
-	errorsmod "cosmossdk.io/errors"
-
 	"github.com/cosmos/cosmos-sdk/types/query"
 
-	clienttypes "github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
-	"github.com/cosmos/ibc-go/v10/modules/core/03-connection/keeper"
-	"github.com/cosmos/ibc-go/v10/modules/core/03-connection/types"
-	host "github.com/cosmos/ibc-go/v10/modules/core/24-host"
-	"github.com/cosmos/ibc-go/v10/modules/core/exported"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/03-connection/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
 func (suite *KeeperTestSuite) TestQueryConnection() {
@@ -27,21 +20,21 @@ func (suite *KeeperTestSuite) TestQueryConnection() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"invalid connectionID",
 			func() {
 				req = &types.QueryConnectionRequest{}
 			},
-			status.Error(codes.InvalidArgument, errorsmod.Wrap(host.ErrInvalidID, "identifier cannot be blank").Error()),
+			false,
 		},
 		{
 			"connection not found",
@@ -50,16 +43,13 @@ func (suite *KeeperTestSuite) TestQueryConnection() {
 					ConnectionId: ibctesting.InvalidID,
 				}
 			},
-			status.Error(
-				codes.NotFound,
-				errorsmod.Wrap(types.ErrConnectionNotFound, "IDisInvalid").Error(),
-			),
+			false,
 		},
 		{
 			"success",
 			func() {
 				path := ibctesting.NewPath(suite.chainA, suite.chainB)
-				path.SetupClients()
+				suite.coordinator.SetupClients(path)
 				err := path.EndpointA.ConnOpenInit()
 				suite.Require().NoError(err)
 
@@ -71,7 +61,7 @@ func (suite *KeeperTestSuite) TestQueryConnection() {
 					ConnectionId: path.EndpointA.ConnectionID,
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
@@ -84,16 +74,14 @@ func (suite *KeeperTestSuite) TestQueryConnection() {
 			tc.malleate()
 			ctx := suite.chainA.GetContext()
 
-			queryServer := keeper.NewQueryServer(suite.chainA.App.GetIBCKeeper().ConnectionKeeper)
-			res, err := queryServer.Connection(ctx, req)
+			res, err := suite.chainA.QueryServer.Connection(ctx, req)
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err)
 				suite.Require().NotNil(res)
 				suite.Require().Equal(&expConnection, res.Connection)
 			} else {
 				suite.Require().Error(err)
-				suite.Require().ErrorIs(err, tc.expErr)
 			}
 		})
 	}
@@ -114,21 +102,21 @@ func (suite *KeeperTestSuite) TestQueryConnections() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"empty pagination",
 			func() {
 				req = &types.QueryConnectionsRequest{}
 			},
-			nil,
+			true,
 		},
 		{
 			"success",
@@ -136,9 +124,9 @@ func (suite *KeeperTestSuite) TestQueryConnections() {
 				path1 := ibctesting.NewPath(suite.chainA, suite.chainB)
 				path2 := ibctesting.NewPath(suite.chainA, suite.chainB)
 				path3 := ibctesting.NewPath(suite.chainA, suite.chainB)
-				path1.SetupConnections()
-				path2.SetupConnections()
-				path3.SetupClients()
+				suite.coordinator.SetupConnections(path1)
+				suite.coordinator.SetupConnections(path2)
+				suite.coordinator.SetupClients(path3)
 
 				err := path3.EndpointA.ConnOpenInit()
 				suite.Require().NoError(err)
@@ -165,7 +153,7 @@ func (suite *KeeperTestSuite) TestQueryConnections() {
 					},
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
@@ -178,16 +166,14 @@ func (suite *KeeperTestSuite) TestQueryConnections() {
 			tc.malleate()
 			ctx := suite.chainA.GetContext()
 
-			queryServer := keeper.NewQueryServer(suite.chainA.App.GetIBCKeeper().ConnectionKeeper)
-			res, err := queryServer.Connections(ctx, req)
+			res, err := suite.chainA.QueryServer.Connections(ctx, req)
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err)
 				suite.Require().NotNil(res)
 				suite.Require().Equal(expConnections, res.Connections)
 			} else {
 				suite.Require().Error(err)
-				suite.Require().ErrorIs(err, tc.expErr)
 			}
 		})
 	}
@@ -202,21 +188,21 @@ func (suite *KeeperTestSuite) TestQueryClientConnections() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"invalid connectionID",
 			func() {
 				req = &types.QueryClientConnectionsRequest{}
 			},
-			status.Error(codes.InvalidArgument, errorsmod.Wrap(host.ErrInvalidID, "identifier cannot be blank").Error()),
+			false,
 		},
 		{
 			"connection not found",
@@ -225,23 +211,20 @@ func (suite *KeeperTestSuite) TestQueryClientConnections() {
 					ClientId: ibctesting.InvalidID,
 				}
 			},
-			status.Error(
-				codes.NotFound,
-				errorsmod.Wrap(types.ErrClientConnectionPathsNotFound, "IDisInvalid").Error(),
-			),
+			false,
 		},
 		{
 			"success",
 			func() {
 				path1 := ibctesting.NewPath(suite.chainA, suite.chainB)
-				path1.SetupConnections()
+				suite.coordinator.SetupConnections(path1)
 
 				// create another connection using same underlying clients
 				path2 := ibctesting.NewPath(suite.chainA, suite.chainB)
 				path2.EndpointA.ClientID = path1.EndpointA.ClientID
 				path2.EndpointB.ClientID = path1.EndpointB.ClientID
 
-				path2.CreateConnections()
+				suite.coordinator.CreateConnections(path2)
 
 				expPaths = []string{path1.EndpointA.ConnectionID, path2.EndpointA.ConnectionID}
 				suite.chainA.App.GetIBCKeeper().ConnectionKeeper.SetClientConnectionPaths(suite.chainA.GetContext(), path1.EndpointA.ClientID, expPaths)
@@ -250,7 +233,7 @@ func (suite *KeeperTestSuite) TestQueryClientConnections() {
 					ClientId: path1.EndpointA.ClientID,
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
@@ -263,16 +246,14 @@ func (suite *KeeperTestSuite) TestQueryClientConnections() {
 			tc.malleate()
 			ctx := suite.chainA.GetContext()
 
-			queryServer := keeper.NewQueryServer(suite.chainA.App.GetIBCKeeper().ConnectionKeeper)
-			res, err := queryServer.ClientConnections(ctx, req)
+			res, err := suite.chainA.QueryServer.ClientConnections(ctx, req)
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err)
 				suite.Require().NotNil(res)
 				suite.Require().Equal(expPaths, res.ConnectionPaths)
 			} else {
 				suite.Require().Error(err)
-				suite.Require().ErrorIs(err, tc.expErr)
 			}
 		})
 	}
@@ -287,14 +268,14 @@ func (suite *KeeperTestSuite) TestQueryConnectionClientState() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"invalid connection ID",
@@ -303,7 +284,7 @@ func (suite *KeeperTestSuite) TestQueryConnectionClientState() {
 					ConnectionId: "",
 				}
 			},
-			status.Error(codes.InvalidArgument, errorsmod.Wrap(host.ErrInvalidID, "identifier cannot be blank").Error()),
+			false,
 		},
 		{
 			"connection not found",
@@ -312,16 +293,13 @@ func (suite *KeeperTestSuite) TestQueryConnectionClientState() {
 					ConnectionId: "test-connection-id",
 				}
 			},
-			status.Error(
-				codes.NotFound,
-				errorsmod.Wrap(types.ErrConnectionNotFound, "connection-id: test-connection-id").Error(),
-			),
+			false,
 		},
 		{
 			"client state not found",
 			func() {
 				path := ibctesting.NewPath(suite.chainA, suite.chainB)
-				path.Setup()
+				suite.coordinator.Setup(path)
 
 				// set connection to empty so clientID is empty
 				suite.chainA.App.GetIBCKeeper().ConnectionKeeper.SetConnection(suite.chainA.GetContext(), path.EndpointA.ConnectionID, types.ConnectionEnd{})
@@ -329,16 +307,13 @@ func (suite *KeeperTestSuite) TestQueryConnectionClientState() {
 				req = &types.QueryConnectionClientStateRequest{
 					ConnectionId: path.EndpointA.ConnectionID,
 				}
-			}, status.Error(
-				codes.NotFound,
-				errorsmod.Wrap(clienttypes.ErrClientNotFound, "client-id: ").Error(),
-			),
+			}, false,
 		},
 		{
 			"success",
 			func() {
 				path := ibctesting.NewPath(suite.chainA, suite.chainB)
-				path.SetupConnections()
+				suite.coordinator.SetupConnections(path)
 
 				expClientState := suite.chainA.GetClientState(path.EndpointA.ClientID)
 				expIdentifiedClientState = clienttypes.NewIdentifiedClientState(path.EndpointA.ClientID, expClientState)
@@ -347,7 +322,7 @@ func (suite *KeeperTestSuite) TestQueryConnectionClientState() {
 					ConnectionId: path.EndpointA.ConnectionID,
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
@@ -360,10 +335,9 @@ func (suite *KeeperTestSuite) TestQueryConnectionClientState() {
 			tc.malleate()
 			ctx := suite.chainA.GetContext()
 
-			queryServer := keeper.NewQueryServer(suite.chainA.App.GetIBCKeeper().ConnectionKeeper)
-			res, err := queryServer.ConnectionClientState(ctx, req)
+			res, err := suite.chainA.QueryServer.ConnectionClientState(ctx, req)
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err)
 				suite.Require().NotNil(res)
 				suite.Require().Equal(&expIdentifiedClientState, res.IdentifiedClientState)
@@ -373,7 +347,6 @@ func (suite *KeeperTestSuite) TestQueryConnectionClientState() {
 				suite.Require().NotNil(cachedValue)
 			} else {
 				suite.Require().Error(err)
-				suite.Require().ErrorIs(err, tc.expErr)
 			}
 		})
 	}
@@ -389,14 +362,14 @@ func (suite *KeeperTestSuite) TestQueryConnectionConsensusState() {
 	testCases := []struct {
 		msg      string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			status.Error(codes.InvalidArgument, "empty request"),
+			false,
 		},
 		{
 			"invalid connection ID",
@@ -407,7 +380,7 @@ func (suite *KeeperTestSuite) TestQueryConnectionConsensusState() {
 					RevisionHeight: 1,
 				}
 			},
-			status.Error(codes.InvalidArgument, errorsmod.Wrap(host.ErrInvalidID, "identifier cannot be blank").Error()),
+			false,
 		},
 		{
 			"connection not found",
@@ -418,46 +391,39 @@ func (suite *KeeperTestSuite) TestQueryConnectionConsensusState() {
 					RevisionHeight: 1,
 				}
 			},
-			status.Error(
-				codes.NotFound,
-				errorsmod.Wrap(types.ErrConnectionNotFound, "connection-id: test-connection-id").Error(),
-			),
+			false,
 		},
 		{
 			"consensus state not found",
 			func() {
 				path := ibctesting.NewPath(suite.chainA, suite.chainB)
-				path.Setup()
+				suite.coordinator.Setup(path)
 
 				req = &types.QueryConnectionConsensusStateRequest{
 					ConnectionId:   path.EndpointA.ConnectionID,
 					RevisionNumber: 0,
 					RevisionHeight: uint64(suite.chainA.GetContext().BlockHeight()), // use current height
 				}
-			}, status.Error(
-				codes.NotFound,
-				errorsmod.Wrap(clienttypes.ErrConsensusStateNotFound, "client-id: 07-tendermint-0").Error(),
-			),
+			}, false,
 		},
 		{
 			"success",
 			func() {
 				path := ibctesting.NewPath(suite.chainA, suite.chainB)
-				path.SetupConnections()
+				suite.coordinator.SetupConnections(path)
 
-				clientHeight, ok := path.EndpointA.GetClientLatestHeight().(clienttypes.Height)
-				suite.Require().True(ok)
-				expConsensusState, _ = suite.chainA.GetConsensusState(path.EndpointA.ClientID, clientHeight)
+				clientState := suite.chainA.GetClientState(path.EndpointA.ClientID)
+				expConsensusState, _ = suite.chainA.GetConsensusState(path.EndpointA.ClientID, clientState.GetLatestHeight())
 				suite.Require().NotNil(expConsensusState)
 				expClientID = path.EndpointA.ClientID
 
 				req = &types.QueryConnectionConsensusStateRequest{
 					ConnectionId:   path.EndpointA.ConnectionID,
-					RevisionNumber: clientHeight.GetRevisionNumber(),
-					RevisionHeight: clientHeight.GetRevisionHeight(),
+					RevisionNumber: clientState.GetLatestHeight().GetRevisionNumber(),
+					RevisionHeight: clientState.GetLatestHeight().GetRevisionHeight(),
 				}
 			},
-			nil,
+			true,
 		},
 	}
 
@@ -470,10 +436,9 @@ func (suite *KeeperTestSuite) TestQueryConnectionConsensusState() {
 			tc.malleate()
 			ctx := suite.chainA.GetContext()
 
-			queryServer := keeper.NewQueryServer(suite.chainA.App.GetIBCKeeper().ConnectionKeeper)
-			res, err := queryServer.ConnectionConsensusState(ctx, req)
+			res, err := suite.chainA.QueryServer.ConnectionConsensusState(ctx, req)
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err)
 				suite.Require().NotNil(res)
 				consensusState, err := clienttypes.UnpackConsensusState(res.ConsensusState)
@@ -486,17 +451,14 @@ func (suite *KeeperTestSuite) TestQueryConnectionConsensusState() {
 				suite.Require().NotNil(cachedValue)
 			} else {
 				suite.Require().Error(err)
-				suite.Require().ErrorIs(err, tc.expErr)
 			}
 		})
 	}
 }
 
 func (suite *KeeperTestSuite) TestQueryConnectionParams() {
+	ctx := suite.chainA.GetContext()
 	expParams := types.DefaultParams()
-
-	queryServer := keeper.NewQueryServer(suite.chainA.App.GetIBCKeeper().ConnectionKeeper)
-	res, err := queryServer.ConnectionParams(suite.chainA.GetContext(), &types.QueryConnectionParamsRequest{})
-	suite.Require().NoError(err)
+	res, _ := suite.chainA.QueryServer.ConnectionParams(ctx, &types.QueryConnectionParamsRequest{})
 	suite.Require().Equal(&expParams, res.Params)
 }

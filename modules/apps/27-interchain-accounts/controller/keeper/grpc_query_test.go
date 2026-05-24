@@ -1,9 +1,8 @@
 package keeper_test
 
 import (
-	"github.com/cosmos/ibc-go/v10/modules/apps/27-interchain-accounts/controller/types"
-	channeltypes "github.com/cosmos/ibc-go/v10/modules/core/04-channel/types"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
+	"github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/controller/types"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
 func (suite *KeeperTestSuite) TestQueryInterchainAccount() {
@@ -12,69 +11,67 @@ func (suite *KeeperTestSuite) TestQueryInterchainAccount() {
 	testCases := []struct {
 		name     string
 		malleate func()
-		errMsg   string
+		expPass  bool
 	}{
 		{
 			"success",
 			func() {},
-			"",
+			true,
 		},
 		{
 			"empty request",
 			func() {
 				req = nil
 			},
-			"empty request",
+			false,
 		},
 		{
 			"empty owner address",
 			func() {
 				req.Owner = ""
 			},
-			"failed to generate portID from owner address: owner address cannot be empty: invalid account address",
+			false,
 		},
 		{
 			"invalid connection, account address not found",
 			func() {
-				req.ConnectionId = ibctesting.InvalidID
+				req.ConnectionId = "invalid-connection-id"
 			},
-			"failed to retrieve account address",
+			false,
 		},
 	}
 
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		for _, tc := range testCases {
-			tc := tc
+	for _, tc := range testCases {
+		tc := tc
 
-			suite.Run(tc.name, func() {
-				suite.SetupTest()
+		suite.Run(tc.name, func() {
+			suite.SetupTest()
 
-				path := NewICAPath(suite.chainA, suite.chainB, ordering)
-				path.SetupConnections()
+			path := NewICAPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(path)
 
-				err := SetupICAPath(path, ibctesting.TestAccAddress)
+			err := SetupICAPath(path, ibctesting.TestAccAddress)
+			suite.Require().NoError(err)
+
+			req = &types.QueryInterchainAccountRequest{
+				ConnectionId: ibctesting.FirstConnectionID,
+				Owner:        ibctesting.TestAccAddress,
+			}
+
+			tc.malleate()
+
+			res, err := suite.chainA.GetSimApp().ICAControllerKeeper.InterchainAccount(suite.chainA.GetContext(), req)
+
+			if tc.expPass {
+				expAddress, exists := suite.chainB.GetSimApp().ICAHostKeeper.GetInterchainAccountAddress(suite.chainB.GetContext(), path.EndpointB.ConnectionID, path.EndpointA.ChannelConfig.PortID)
+				suite.Require().True(exists)
+
 				suite.Require().NoError(err)
-
-				req = &types.QueryInterchainAccountRequest{
-					ConnectionId: ibctesting.FirstConnectionID,
-					Owner:        ibctesting.TestAccAddress,
-				}
-
-				tc.malleate()
-
-				res, err := suite.chainA.GetSimApp().ICAControllerKeeper.InterchainAccount(suite.chainA.GetContext(), req)
-
-				if tc.errMsg == "" {
-					expAddress, exists := suite.chainB.GetSimApp().ICAHostKeeper.GetInterchainAccountAddress(suite.chainB.GetContext(), path.EndpointB.ConnectionID, path.EndpointA.ChannelConfig.PortID)
-					suite.Require().True(exists)
-
-					suite.Require().NoError(err)
-					suite.Require().Equal(expAddress, res.Address)
-				} else {
-					suite.Require().ErrorContains(err, tc.errMsg)
-				}
-			})
-		}
+				suite.Require().Equal(expAddress, res.Address)
+			} else {
+				suite.Require().Error(err)
+			}
+		})
 	}
 }
 

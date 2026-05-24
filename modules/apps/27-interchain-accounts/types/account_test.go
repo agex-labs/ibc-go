@@ -11,8 +11,8 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 
-	"github.com/cosmos/ibc-go/v10/modules/apps/27-interchain-accounts/types"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
+	"github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/types"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
 var (
@@ -53,34 +53,34 @@ func (suite *TypesTestSuite) TestGenerateAddress() {
 
 func (suite *TypesTestSuite) TestValidateAccountAddress() {
 	testCases := []struct {
-		name     string
-		address  string
-		expError error
+		name    string
+		address string
+		expPass bool
 	}{
 		{
 			"success",
 			TestOwnerAddress,
-			nil,
+			true,
 		},
 		{
 			"success with single character",
 			"a",
-			nil,
+			true,
 		},
 		{
 			"empty string",
 			"",
-			types.ErrInvalidAccountAddress,
+			false,
 		},
 		{
 			"only spaces",
 			"     ",
-			types.ErrInvalidAccountAddress,
+			false,
 		},
 		{
 			"address is too long",
 			ibctesting.GenerateString(uint(types.DefaultMaxAddrLength) + 1),
-			types.ErrInvalidAccountAddress,
+			false,
 		},
 	}
 
@@ -90,10 +90,10 @@ func (suite *TypesTestSuite) TestValidateAccountAddress() {
 		suite.Run(tc.name, func() {
 			err := types.ValidateAccountAddress(tc.address)
 
-			if tc.expError == nil {
+			if tc.expPass {
 				suite.Require().NoError(err, tc.name)
 			} else {
-				suite.Require().ErrorIs(err, tc.expError, tc.name)
+				suite.Require().Error(err, tc.name)
 			}
 		})
 	}
@@ -120,19 +120,19 @@ func (suite *TypesTestSuite) TestGenesisAccountValidate() {
 	ownerAddr := sdk.AccAddress(pubkey.Address())
 
 	testCases := []struct {
-		name   string
-		acc    authtypes.GenesisAccount
-		expErr error
+		name    string
+		acc     authtypes.GenesisAccount
+		expPass bool
 	}{
 		{
 			"success",
 			types.NewInterchainAccount(baseAcc, ownerAddr.String()),
-			nil,
+			true,
 		},
 		{
 			"interchain account with empty AccountOwner field",
 			types.NewInterchainAccount(baseAcc, ""),
-			types.ErrInvalidAccountAddress,
+			false,
 		},
 	}
 
@@ -141,11 +141,10 @@ func (suite *TypesTestSuite) TestGenesisAccountValidate() {
 
 		err := tc.acc.Validate()
 
-		if tc.expErr == nil {
+		if tc.expPass {
 			suite.Require().NoError(err)
 		} else {
 			suite.Require().Error(err)
-			suite.Require().ErrorIs(err, tc.expErr)
 		}
 	}
 }

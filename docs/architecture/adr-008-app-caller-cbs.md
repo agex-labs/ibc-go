@@ -5,7 +5,6 @@
 - 2022-08-10: Initial Draft
 - 2023-03-22: Merged
 - 2023-09-13: Updated with decisions made in implementation
-- 2025-02-24: RecvPacket callback error now returns error acknowledgement
 
 ## Status
 
@@ -95,10 +94,7 @@ type CallbacksCompatibleModule interface {
 // request the packet data to be unmarshaled by the base application.
 type PacketDataUnmarshaler interface {
 	// UnmarshalPacketData unmarshals the packet data into a concrete type
-	// ctx, portID, channelID are provided as arguments, so that (if needed)
-	// the packet data can be unmarshaled based on the channel version.
-	// the version of the underlying app is also returned.
-	UnmarshalPacketData(ctx sdk.Context, portID, channelID string, bz []byte) (interface{}, string, error)
+	UnmarshalPacketData([]byte) (interface{}, error)
 }
 ```
 
@@ -186,9 +182,6 @@ type ContractKeeper interface {
 	// validation on the origin of a given packet. It is recommended to perform the same validation
 	// on all source chain callbacks (SendPacket, AcknowledgementPacket, TimeoutPacket). This
 	// defensively guards against exploits due to incorrectly wired SendPacket ordering in IBC stacks.
-	//
-	// The version provided is the base application version for the given packet send. This allows
-	// contracts to determine how to unmarshal the packetData.
 	IBCSendPacketCallback(
 		cachedCtx sdk.Context,
 		sourcePort string,
@@ -198,7 +191,6 @@ type ContractKeeper interface {
 		packetData []byte,
 		contractAddress,
 		packetSenderAddress string,
-		version string,
 	) error
 	// IBCOnAcknowledgementPacketCallback is called in the source chain when a packet acknowledgement
 	// is received. The packetSenderAddress is determined by the underlying module, and may be empty if
@@ -211,9 +203,6 @@ type ContractKeeper interface {
 	// validation on the origin of a given packet. It is recommended to perform the same validation
 	// on all source chain callbacks (SendPacket, AcknowledgementPacket, TimeoutPacket). This
 	// defensively guards against exploits due to incorrectly wired SendPacket ordering in IBC stacks.
-	//
-	// The version provided is the base application version for the given packet send. This allows
-	// contracts to determine how to unmarshal the packetData.
 	IBCOnAcknowledgementPacketCallback(
 		cachedCtx sdk.Context,
 		packet channeltypes.Packet,
@@ -221,7 +210,6 @@ type ContractKeeper interface {
 		relayer sdk.AccAddress,
 		contractAddress,
 		packetSenderAddress string,
-		version string,
 	) error
 	// IBCOnTimeoutPacketCallback is called in the source chain when a packet is not received before
 	// the timeout height. The packetSenderAddress is determined by the underlying module, and may be
@@ -234,33 +222,23 @@ type ContractKeeper interface {
 	// validation on the origin of a given packet. It is recommended to perform the same validation
 	// on all source chain callbacks (SendPacket, AcknowledgementPacket, TimeoutPacket). This
 	// defensively guards against exploits due to incorrectly wired SendPacket ordering in IBC stacks.
-	//
-	// The version provided is the base application version for the given packet send. This allows
-	// contracts to determine how to unmarshal the packetData.
 	IBCOnTimeoutPacketCallback(
 		cachedCtx sdk.Context,
 		packet channeltypes.Packet,
 		relayer sdk.AccAddress,
 		contractAddress,
 		packetSenderAddress string,
-		version string,
 	) error
 	// IBCReceivePacketCallback is called in the destination chain when a packet acknowledgement is written.
-	// The contract is expected to handle the callback within the user defined gas limit.
-	// This entry point is called with a cached context. If an error is returned, then the error
-	// will be written as an error acknowledgement. This will cause the context changes made by the contract
-	// to be reverted along with any state changes made by the underlying application.
-	// The error acknowledgement will then be relayed to the sending application which can perform
-	// its error acknowledgement logic (e.g. refunding tokens back to user)
-	//
-	// The version provided is the base application version for the given packet send. This allows
-	// contracts to determine how to unmarshal the packetData.
+	// The contract is expected to handle the callback within the user defined gas limit, and handle any errors,
+	// out of gas, or panics gracefully.
+	// This entry point is called with a cached context. If an error is returned, then the changes in
+	// this context will not be persisted, but the packet lifecycle will not be blocked.
 	IBCReceivePacketCallback(
 		cachedCtx sdk.Context,
 		packet ibcexported.PacketI,
 		ack ibcexported.Acknowledgement,
 		contractAddress string,
-		version string,
 	) error
 }
 ```
@@ -400,9 +378,6 @@ func (im IBCMiddleware) OnRecvPacket(
 		ctx, packet.GetDestPort(), packet.GetDestChannel(), packet.GetSequence(),
 		types.CallbackTypeReceivePacket, callbackData, err,
 	)
-	if err != nil {
-		return channeltypes.NewErrorAcknowledgement(err)
-	}
 
 	return ack
 }

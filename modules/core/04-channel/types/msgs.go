@@ -7,10 +7,10 @@ import (
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
-	clienttypes "github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
-	commitmenttypes "github.com/cosmos/ibc-go/v10/modules/core/23-commitment/types"
-	host "github.com/cosmos/ibc-go/v10/modules/core/24-host"
-	ibcerrors "github.com/cosmos/ibc-go/v10/modules/core/errors"
+	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
+	commitmenttypes "github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	ibcerrors "github.com/cosmos/ibc-go/v8/modules/core/errors"
 )
 
 var (
@@ -73,13 +73,22 @@ func (msg MsgChannelOpenInit) ValidateBasic() error {
 	return msg.Channel.ValidateBasic()
 }
 
+// GetSigners implements sdk.Msg
+func (msg MsgChannelOpenInit) GetSigners() []sdk.AccAddress {
+	signer, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		panic(err)
+	}
+	return []sdk.AccAddress{signer}
+}
+
 // NewMsgChannelOpenTry creates a new MsgChannelOpenTry instance
 // The version string is deprecated and will be ignored by core IBC.
 // It is left as an argument for go API backwards compatibility.
 func NewMsgChannelOpenTry(
 	portID, version string, channelOrder Order, connectionHops []string,
 	counterpartyPortID, counterpartyChannelID, counterpartyVersion string,
-	initProof []byte, proofHeight clienttypes.Height, signer string,
+	proofInit []byte, proofHeight clienttypes.Height, signer string,
 ) *MsgChannelOpenTry {
 	counterparty := NewCounterparty(counterpartyPortID, counterpartyChannelID)
 	channel := NewChannel(TRYOPEN, channelOrder, counterparty, connectionHops, version)
@@ -87,7 +96,7 @@ func NewMsgChannelOpenTry(
 		PortId:              portID,
 		Channel:             channel,
 		CounterpartyVersion: counterpartyVersion,
-		ProofInit:           initProof,
+		ProofInit:           proofInit,
 		ProofHeight:         proofHeight,
 		Signer:              signer,
 	}
@@ -122,9 +131,18 @@ func (msg MsgChannelOpenTry) ValidateBasic() error {
 	return msg.Channel.ValidateBasic()
 }
 
+// GetSigners implements sdk.Msg
+func (msg MsgChannelOpenTry) GetSigners() []sdk.AccAddress {
+	signer, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		panic(err)
+	}
+	return []sdk.AccAddress{signer}
+}
+
 // NewMsgChannelOpenAck creates a new MsgChannelOpenAck instance
 func NewMsgChannelOpenAck(
-	portID, channelID, counterpartyChannelID string, cpv string, tryProof []byte, proofHeight clienttypes.Height,
+	portID, channelID, counterpartyChannelID string, cpv string, proofTry []byte, proofHeight clienttypes.Height,
 	signer string,
 ) *MsgChannelOpenAck {
 	return &MsgChannelOpenAck{
@@ -132,7 +150,7 @@ func NewMsgChannelOpenAck(
 		ChannelId:             channelID,
 		CounterpartyChannelId: counterpartyChannelID,
 		CounterpartyVersion:   cpv,
-		ProofTry:              tryProof,
+		ProofTry:              proofTry,
 		ProofHeight:           proofHeight,
 		Signer:                signer,
 	}
@@ -159,15 +177,24 @@ func (msg MsgChannelOpenAck) ValidateBasic() error {
 	return nil
 }
 
+// GetSigners implements sdk.Msg
+func (msg MsgChannelOpenAck) GetSigners() []sdk.AccAddress {
+	signer, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		panic(err)
+	}
+	return []sdk.AccAddress{signer}
+}
+
 // NewMsgChannelOpenConfirm creates a new MsgChannelOpenConfirm instance
 func NewMsgChannelOpenConfirm(
-	portID, channelID string, ackProof []byte, proofHeight clienttypes.Height,
+	portID, channelID string, proofAck []byte, proofHeight clienttypes.Height,
 	signer string,
 ) *MsgChannelOpenConfirm {
 	return &MsgChannelOpenConfirm{
 		PortId:      portID,
 		ChannelId:   channelID,
-		ProofAck:    ackProof,
+		ProofAck:    proofAck,
 		ProofHeight: proofHeight,
 		Signer:      signer,
 	}
@@ -189,6 +216,15 @@ func (msg MsgChannelOpenConfirm) ValidateBasic() error {
 		return errorsmod.Wrapf(ibcerrors.ErrInvalidAddress, "string could not be parsed as address: %v", err)
 	}
 	return nil
+}
+
+// GetSigners implements sdk.Msg
+func (msg MsgChannelOpenConfirm) GetSigners() []sdk.AccAddress {
+	signer, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		panic(err)
+	}
+	return []sdk.AccAddress{signer}
 }
 
 // NewMsgChannelCloseInit creates a new MsgChannelCloseInit instance
@@ -217,15 +253,24 @@ func (msg MsgChannelCloseInit) ValidateBasic() error {
 	return nil
 }
 
+// GetSigners implements sdk.Msg
+func (msg MsgChannelCloseInit) GetSigners() []sdk.AccAddress {
+	signer, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		panic(err)
+	}
+	return []sdk.AccAddress{signer}
+}
+
 // NewMsgChannelCloseConfirm creates a new MsgChannelCloseConfirm instance
 func NewMsgChannelCloseConfirm(
-	portID, channelID string, initProof []byte, proofHeight clienttypes.Height,
+	portID, channelID string, proofInit []byte, proofHeight clienttypes.Height,
 	signer string,
 ) *MsgChannelCloseConfirm {
 	return &MsgChannelCloseConfirm{
 		PortId:      portID,
 		ChannelId:   channelID,
-		ProofInit:   initProof,
+		ProofInit:   proofInit,
 		ProofHeight: proofHeight,
 		Signer:      signer,
 	}
@@ -249,14 +294,23 @@ func (msg MsgChannelCloseConfirm) ValidateBasic() error {
 	return nil
 }
 
+// GetSigners implements sdk.Msg
+func (msg MsgChannelCloseConfirm) GetSigners() []sdk.AccAddress {
+	signer, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		panic(err)
+	}
+	return []sdk.AccAddress{signer}
+}
+
 // NewMsgRecvPacket constructs new MsgRecvPacket
 func NewMsgRecvPacket(
-	packet Packet, commitmentProof []byte, proofHeight clienttypes.Height,
+	packet Packet, proofCommitment []byte, proofHeight clienttypes.Height,
 	signer string,
 ) *MsgRecvPacket {
 	return &MsgRecvPacket{
 		Packet:          packet,
-		ProofCommitment: commitmentProof,
+		ProofCommitment: proofCommitment,
 		ProofHeight:     proofHeight,
 		Signer:          signer,
 	}
@@ -281,15 +335,24 @@ func (msg MsgRecvPacket) GetDataSignBytes() []byte {
 	return []byte(s)
 }
 
+// GetSigners implements sdk.Msg
+func (msg MsgRecvPacket) GetSigners() []sdk.AccAddress {
+	signer, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		panic(err)
+	}
+	return []sdk.AccAddress{signer}
+}
+
 // NewMsgTimeout constructs new MsgTimeout
 func NewMsgTimeout(
-	packet Packet, nextSequenceRecv uint64, unreceivedProof []byte,
+	packet Packet, nextSequenceRecv uint64, proofUnreceived []byte,
 	proofHeight clienttypes.Height, signer string,
 ) *MsgTimeout {
 	return &MsgTimeout{
 		Packet:           packet,
 		NextSequenceRecv: nextSequenceRecv,
-		ProofUnreceived:  unreceivedProof,
+		ProofUnreceived:  proofUnreceived,
 		ProofHeight:      proofHeight,
 		Signer:           signer,
 	}
@@ -310,17 +373,26 @@ func (msg MsgTimeout) ValidateBasic() error {
 	return msg.Packet.ValidateBasic()
 }
 
+// GetSigners implements sdk.Msg
+func (msg MsgTimeout) GetSigners() []sdk.AccAddress {
+	signer, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		panic(err)
+	}
+	return []sdk.AccAddress{signer}
+}
+
 // NewMsgTimeoutOnClose constructs new MsgTimeoutOnClose
 func NewMsgTimeoutOnClose(
 	packet Packet, nextSequenceRecv uint64,
-	unreceivedProof, closeProof []byte,
+	proofUnreceived, proofClose []byte,
 	proofHeight clienttypes.Height, signer string,
 ) *MsgTimeoutOnClose {
 	return &MsgTimeoutOnClose{
 		Packet:           packet,
 		NextSequenceRecv: nextSequenceRecv,
-		ProofUnreceived:  unreceivedProof,
-		ProofClose:       closeProof,
+		ProofUnreceived:  proofUnreceived,
+		ProofClose:       proofClose,
 		ProofHeight:      proofHeight,
 		Signer:           signer,
 	}
@@ -344,17 +416,26 @@ func (msg MsgTimeoutOnClose) ValidateBasic() error {
 	return msg.Packet.ValidateBasic()
 }
 
+// GetSigners implements sdk.Msg
+func (msg MsgTimeoutOnClose) GetSigners() []sdk.AccAddress {
+	signer, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		panic(err)
+	}
+	return []sdk.AccAddress{signer}
+}
+
 // NewMsgAcknowledgement constructs a new MsgAcknowledgement
 func NewMsgAcknowledgement(
 	packet Packet,
-	ack, ackedProof []byte,
+	ack, proofAcked []byte,
 	proofHeight clienttypes.Height,
 	signer string,
 ) *MsgAcknowledgement {
 	return &MsgAcknowledgement{
 		Packet:          packet,
 		Acknowledgement: ack,
-		ProofAcked:      ackedProof,
+		ProofAcked:      proofAcked,
 		ProofHeight:     proofHeight,
 		Signer:          signer,
 	}
@@ -373,4 +454,13 @@ func (msg MsgAcknowledgement) ValidateBasic() error {
 		return errorsmod.Wrapf(ibcerrors.ErrInvalidAddress, "string could not be parsed as address: %v", err)
 	}
 	return msg.Packet.ValidateBasic()
+}
+
+// GetSigners implements sdk.Msg
+func (msg MsgAcknowledgement) GetSigners() []sdk.AccAddress {
+	signer, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		panic(err)
+	}
+	return []sdk.AccAddress{signer}
 }

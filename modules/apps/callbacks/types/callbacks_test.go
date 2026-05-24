@@ -3,364 +3,284 @@ package types_test
 import (
 	"fmt"
 
-	storetypes "cosmossdk.io/store/types"
-
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/cometbft/cometbft/crypto/secp256k1"
 
 	"github.com/cosmos/ibc-go/modules/apps/callbacks/types"
-	transfertypes "github.com/cosmos/ibc-go/v10/modules/apps/transfer/types"
-	clienttypes "github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
-	channeltypes "github.com/cosmos/ibc-go/v10/modules/core/04-channel/types"
-	porttypes "github.com/cosmos/ibc-go/v10/modules/core/05-port/types"
-	ibcexported "github.com/cosmos/ibc-go/v10/modules/core/exported"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
-	ibcmock "github.com/cosmos/ibc-go/v10/testing/mock"
+	transfer "github.com/cosmos/ibc-go/v8/modules/apps/transfer"
+	transfertypes "github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
+	porttypes "github.com/cosmos/ibc-go/v8/modules/core/05-port/types"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
+	ibcmock "github.com/cosmos/ibc-go/v8/testing/mock"
 )
 
 func (s *CallbacksTypesTestSuite) TestGetCallbackData() {
 	var (
-		sender       = sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
-		receiver     = sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
-		packetData   interface{}
-		remainingGas uint64
-		callbackKey  string
-		version      string
+		sender                = sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
+		receiver              = sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
+		packetDataUnmarshaler porttypes.PacketDataUnmarshaler
+		packetData            []byte
+		remainingGas          uint64
+		callbackKey           string
 	)
 
 	// max gas is 1_000_000
 	testCases := []struct {
-		name              string
-		malleate          func()
-		expCallbackData   types.CallbackData
-		expIsCallbackData bool
-		expError          error
+		name            string
+		malleate        func()
+		expCallbackData types.CallbackData
+		expError        error
 	}{
 		{
 			"success: source callback",
 			func() {
 				remainingGas = 2_000_000
-				version = transfertypes.V1
-				packetData = transfertypes.FungibleTokenPacketData{
+				expPacketData := transfertypes.FungibleTokenPacketData{
 					Denom:    ibctesting.TestCoin.Denom,
 					Amount:   ibctesting.TestCoin.Amount.String(),
 					Sender:   sender,
 					Receiver: receiver,
 					Memo:     fmt.Sprintf(`{"src_callback": {"address": "%s"}}`, sender),
 				}
+				packetData = expPacketData.GetBytes()
 			},
 			types.CallbackData{
-				CallbackAddress:    sender,
-				SenderAddress:      sender,
-				ExecutionGasLimit:  1_000_000,
-				CommitGasLimit:     1_000_000,
-				ApplicationVersion: transfertypes.V1,
+				CallbackAddress:   sender,
+				SenderAddress:     sender,
+				ExecutionGasLimit: 1_000_000,
+				CommitGasLimit:    1_000_000,
 			},
-			true,
 			nil,
 		},
 		{
 			"success: destination callback",
 			func() {
 				callbackKey = types.DestinationCallbackKey
-				version = transfertypes.V1
-
 				remainingGas = 2_000_000
-				packetData = transfertypes.FungibleTokenPacketData{
+				expPacketData := transfertypes.FungibleTokenPacketData{
 					Denom:    ibctesting.TestCoin.Denom,
 					Amount:   ibctesting.TestCoin.Amount.String(),
 					Sender:   sender,
 					Receiver: receiver,
 					Memo:     fmt.Sprintf(`{"dest_callback": {"address": "%s"}}`, sender),
 				}
+				packetData = expPacketData.GetBytes()
 			},
 			types.CallbackData{
-				CallbackAddress:    sender,
-				SenderAddress:      "",
-				ExecutionGasLimit:  1_000_000,
-				CommitGasLimit:     1_000_000,
-				ApplicationVersion: transfertypes.V1,
+				CallbackAddress:   sender,
+				SenderAddress:     "",
+				ExecutionGasLimit: 1_000_000,
+				CommitGasLimit:    1_000_000,
 			},
-			true,
 			nil,
 		},
 		{
 			"success: destination callback with 0 user defined gas limit",
 			func() {
 				callbackKey = types.DestinationCallbackKey
-				version = transfertypes.V1
-
 				remainingGas = 2_000_000
-				packetData = transfertypes.FungibleTokenPacketData{
+				expPacketData := transfertypes.FungibleTokenPacketData{
 					Denom:    ibctesting.TestCoin.Denom,
 					Amount:   ibctesting.TestCoin.Amount.String(),
 					Sender:   sender,
 					Receiver: receiver,
 					Memo:     fmt.Sprintf(`{"dest_callback": {"address": "%s", "gas_limit":"0"}}`, sender),
 				}
+				packetData = expPacketData.GetBytes()
 			},
 			types.CallbackData{
-				CallbackAddress:    sender,
-				SenderAddress:      "",
-				ExecutionGasLimit:  1_000_000,
-				CommitGasLimit:     1_000_000,
-				ApplicationVersion: transfertypes.V1,
+				CallbackAddress:   sender,
+				SenderAddress:     "",
+				ExecutionGasLimit: 1_000_000,
+				CommitGasLimit:    1_000_000,
 			},
-			true,
 			nil,
 		},
 		{
 			"success: source callback with gas limit < remaining gas < max gas",
 			func() {
-				version = transfertypes.V1
-				packetData = transfertypes.FungibleTokenPacketData{
+				expPacketData := transfertypes.FungibleTokenPacketData{
 					Denom:    ibctesting.TestCoin.Denom,
 					Amount:   ibctesting.TestCoin.Amount.String(),
 					Sender:   sender,
 					Receiver: receiver,
 					Memo:     fmt.Sprintf(`{"src_callback": {"address": "%s", "gas_limit": "50000"}}`, sender),
 				}
+				packetData = expPacketData.GetBytes()
 
 				remainingGas = 100_000
 			},
 			types.CallbackData{
-				CallbackAddress:    sender,
-				SenderAddress:      sender,
-				ExecutionGasLimit:  50_000,
-				CommitGasLimit:     50_000,
-				ApplicationVersion: transfertypes.V1,
+				CallbackAddress:   sender,
+				SenderAddress:     sender,
+				ExecutionGasLimit: 50_000,
+				CommitGasLimit:    50_000,
 			},
-			true,
 			nil,
 		},
 		{
 			"success: source callback with remaining gas < gas limit < max gas",
 			func() {
 				remainingGas = 100_000
-				version = transfertypes.V1
-				packetData = transfertypes.FungibleTokenPacketData{
+				expPacketData := transfertypes.FungibleTokenPacketData{
 					Denom:    ibctesting.TestCoin.Denom,
 					Amount:   ibctesting.TestCoin.Amount.String(),
 					Sender:   sender,
 					Receiver: receiver,
 					Memo:     fmt.Sprintf(`{"src_callback": {"address": "%s", "gas_limit": "200000"}}`, sender),
 				}
+				packetData = expPacketData.GetBytes()
 			},
 			types.CallbackData{
-				CallbackAddress:    sender,
-				SenderAddress:      sender,
-				ExecutionGasLimit:  100_000,
-				CommitGasLimit:     200_000,
-				ApplicationVersion: transfertypes.V1,
+				CallbackAddress:   sender,
+				SenderAddress:     sender,
+				ExecutionGasLimit: 100_000,
+				CommitGasLimit:    200_000,
 			},
-			true,
 			nil,
 		},
 		{
 			"success: source callback with remaining gas < max gas < gas limit",
 			func() {
 				remainingGas = 100_000
-				version = transfertypes.V1
-				packetData = transfertypes.FungibleTokenPacketData{
+				expPacketData := transfertypes.FungibleTokenPacketData{
 					Denom:    ibctesting.TestCoin.Denom,
 					Amount:   ibctesting.TestCoin.Amount.String(),
 					Sender:   sender,
 					Receiver: receiver,
 					Memo:     fmt.Sprintf(`{"src_callback": {"address": "%s", "gas_limit": "2000000"}}`, sender),
 				}
+				packetData = expPacketData.GetBytes()
 			},
 			types.CallbackData{
-				CallbackAddress:    sender,
-				SenderAddress:      sender,
-				ExecutionGasLimit:  100_000,
-				CommitGasLimit:     1_000_000,
-				ApplicationVersion: transfertypes.V1,
+				CallbackAddress:   sender,
+				SenderAddress:     sender,
+				ExecutionGasLimit: 100_000,
+				CommitGasLimit:    1_000_000,
 			},
-			true,
 			nil,
 		},
 		{
 			"success: destination callback with remaining gas < max gas < gas limit",
 			func() {
 				callbackKey = types.DestinationCallbackKey
-				version = transfertypes.V1
-
 				remainingGas = 100_000
-				packetData = transfertypes.FungibleTokenPacketData{
+				expPacketData := transfertypes.FungibleTokenPacketData{
 					Denom:    ibctesting.TestCoin.Denom,
 					Amount:   ibctesting.TestCoin.Amount.String(),
 					Sender:   sender,
 					Receiver: receiver,
 					Memo:     fmt.Sprintf(`{"dest_callback": {"address": "%s", "gas_limit": "2000000"}}`, sender),
 				}
+				packetData = expPacketData.GetBytes()
 			},
 			types.CallbackData{
-				CallbackAddress:    sender,
-				SenderAddress:      "",
-				ExecutionGasLimit:  100_000,
-				CommitGasLimit:     1_000_000,
-				ApplicationVersion: transfertypes.V1,
+				CallbackAddress:   sender,
+				SenderAddress:     "",
+				ExecutionGasLimit: 100_000,
+				CommitGasLimit:    1_000_000,
 			},
-			true,
 			nil,
 		},
 		{
 			"success: source callback with max gas < remaining gas < gas limit",
 			func() {
 				remainingGas = 2_000_000
-				version = transfertypes.V1
-				packetData = transfertypes.FungibleTokenPacketData{
+				expPacketData := transfertypes.FungibleTokenPacketData{
 					Denom:    ibctesting.TestCoin.Denom,
 					Amount:   ibctesting.TestCoin.Amount.String(),
 					Sender:   sender,
 					Receiver: receiver,
 					Memo:     fmt.Sprintf(`{"src_callback": {"address": "%s", "gas_limit": "3000000"}}`, sender),
 				}
+				packetData = expPacketData.GetBytes()
 			},
 			types.CallbackData{
-				CallbackAddress:    sender,
-				SenderAddress:      sender,
-				ExecutionGasLimit:  1_000_000,
-				CommitGasLimit:     1_000_000,
-				ApplicationVersion: transfertypes.V1,
+				CallbackAddress:   sender,
+				SenderAddress:     sender,
+				ExecutionGasLimit: 1_000_000,
+				CommitGasLimit:    1_000_000,
 			},
-			true,
 			nil,
+		},
+		{
+			"failure: invalid packet data",
+			func() {
+				packetData = []byte("invalid packet data")
+			},
+			types.CallbackData{},
+			types.ErrCannotUnmarshalPacketData,
 		},
 		{
 			"failure: packet data does not implement PacketDataProvider",
 			func() {
 				packetData = ibcmock.MockPacketData
+				packetDataUnmarshaler = ibcmock.IBCModule{}
 			},
 			types.CallbackData{},
-			false,
 			types.ErrNotPacketDataProvider,
 		},
 		{
 			"failure: empty memo",
 			func() {
-				version = transfertypes.V1
-				packetData = transfertypes.FungibleTokenPacketData{
+				expPacketData := transfertypes.FungibleTokenPacketData{
 					Denom:    ibctesting.TestCoin.Denom,
 					Amount:   ibctesting.TestCoin.Amount.String(),
 					Sender:   sender,
 					Receiver: receiver,
 					Memo:     "",
 				}
+				packetData = expPacketData.GetBytes()
 			},
 			types.CallbackData{},
-			false,
 			types.ErrCallbackKeyNotFound,
 		},
 		{
 			"failure: empty address",
 			func() {
-				version = transfertypes.V1
-				packetData = transfertypes.FungibleTokenPacketData{
+				expPacketData := transfertypes.FungibleTokenPacketData{
 					Denom:    ibctesting.TestCoin.Denom,
 					Amount:   ibctesting.TestCoin.Amount.String(),
 					Sender:   sender,
 					Receiver: receiver,
 					Memo:     `{"src_callback": {"address": ""}}`,
 				}
+				packetData = expPacketData.GetBytes()
 			},
 			types.CallbackData{},
-			true,
 			types.ErrCallbackAddressNotFound,
 		},
 		{
 			"failure: space address",
 			func() {
-				version = transfertypes.V1
-				packetData = transfertypes.FungibleTokenPacketData{
+				expPacketData := transfertypes.FungibleTokenPacketData{
 					Denom:    ibctesting.TestCoin.Denom,
 					Amount:   ibctesting.TestCoin.Amount.String(),
 					Sender:   sender,
 					Receiver: receiver,
 					Memo:     `{"src_callback": {"address": " "}}`,
 				}
+				packetData = expPacketData.GetBytes()
 			},
 			types.CallbackData{},
-			true,
 			types.ErrCallbackAddressNotFound,
-		},
-
-		{
-			"success: source callback",
-			func() {
-				remainingGas = 2_000_000
-				version = transfertypes.V1
-				packetData = transfertypes.FungibleTokenPacketData{
-					Denom:    ibctesting.TestCoin.Denom,
-					Amount:   ibctesting.TestCoin.Amount.String(),
-					Sender:   sender,
-					Receiver: receiver,
-					Memo:     fmt.Sprintf(`{"src_callback": {"address": "%s"}}`, sender),
-				}
-			},
-			types.CallbackData{
-				CallbackAddress:    sender,
-				SenderAddress:      sender,
-				ExecutionGasLimit:  1_000_000,
-				CommitGasLimit:     1_000_000,
-				ApplicationVersion: transfertypes.V1,
-			},
-			true,
-			nil,
-		},
-		{
-			"success: destination callback",
-			func() {
-				callbackKey = types.DestinationCallbackKey
-
-				remainingGas = 2_000_000
-				version = transfertypes.V1
-				packetData = transfertypes.FungibleTokenPacketData{
-					Denom:    ibctesting.TestCoin.Denom,
-					Amount:   ibctesting.TestCoin.Amount.String(),
-					Sender:   sender,
-					Receiver: receiver,
-					Memo:     fmt.Sprintf(`{"dest_callback": {"address": "%s"}}`, sender),
-				}
-			},
-			types.CallbackData{
-				CallbackAddress:    sender,
-				SenderAddress:      "",
-				ExecutionGasLimit:  1_000_000,
-				CommitGasLimit:     1_000_000,
-				ApplicationVersion: transfertypes.V1,
-			},
-			true,
-			nil,
-		},
-		{
-			"failure: packet data does not implement PacketDataProvider",
-			func() {
-				packetData = ibcmock.MockPacketData
-			},
-			types.CallbackData{},
-			false,
-			types.ErrNotPacketDataProvider,
 		},
 	}
 
 	for _, tc := range testCases {
 		tc := tc
 		s.Run(tc.name, func() {
-			s.SetupTest()
-
 			callbackKey = types.SourceCallbackKey
-			version = transfertypes.V1
+
+			packetDataUnmarshaler = transfer.IBCModule{}
 
 			tc.malleate()
 
-			callbackData, isCbPacket, err := types.GetCallbackData(packetData, version, transfertypes.PortID, remainingGas, uint64(1_000_000), callbackKey)
+			callbackData, err := types.GetCallbackData(packetDataUnmarshaler, packetData, ibcmock.PortID, remainingGas, uint64(1_000_000), callbackKey)
 
-			// check if GetCallbackData correctly determines if callback data is present in the packet data
-			s.Require().Equal(tc.expIsCallbackData, isCbPacket, tc.name)
-
-			if tc.expError == nil {
+			expPass := tc.expError == nil
+			if expPass {
 				s.Require().NoError(err, tc.name)
 				s.Require().Equal(tc.expCallbackData, callbackData, tc.name)
 
@@ -373,136 +293,75 @@ func (s *CallbacksTypesTestSuite) TestGetCallbackData() {
 	}
 }
 
-// bytesProvider defines an interface that both packet data types implement in order to fetch the bytes.
-type bytesProvider interface {
-	GetBytes() []byte
-}
-
-func (s *CallbacksTypesTestSuite) TestGetDestSourceCallbackDataTransfer() {
+func (s *CallbacksTypesTestSuite) TestGetSourceCallbackDataTransfer() {
 	sender := sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
 	receiver := sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
-	var (
-		packetData      bytesProvider
-		expCallbackData types.CallbackData
-	)
 
-	expSrcCallBack := types.CallbackData{
-		CallbackAddress:    sender,
-		SenderAddress:      sender,
-		ExecutionGasLimit:  1_000_000,
-		CommitGasLimit:     1_000_000,
-		ApplicationVersion: transfertypes.V1,
+	packetData := transfertypes.FungibleTokenPacketData{
+		Denom:    ibctesting.TestCoin.Denom,
+		Amount:   ibctesting.TestCoin.Amount.String(),
+		Sender:   sender,
+		Receiver: receiver,
+		Memo:     fmt.Sprintf(`{"src_callback": {"address": "%s"}}`, sender),
+	}
+	packetDataBytes := packetData.GetBytes()
+
+	expCallbackData := types.CallbackData{
+		CallbackAddress:   sender,
+		SenderAddress:     sender,
+		ExecutionGasLimit: 1_000_000,
+		CommitGasLimit:    1_000_000,
 	}
 
-	expDstCallBack := types.CallbackData{
-		CallbackAddress:    sender,
-		SenderAddress:      "",
-		ExecutionGasLimit:  1_000_000,
-		CommitGasLimit:     1_000_000,
-		ApplicationVersion: transfertypes.V1,
+	packetUnmarshaler := transfer.IBCModule{}
+
+	callbackData, err := types.GetSourceCallbackData(packetUnmarshaler, packetDataBytes, ibcmock.PortID, 2_000_000, 1_000_000)
+	s.Require().NoError(err)
+	s.Require().Equal(expCallbackData, callbackData)
+}
+
+func (s *CallbacksTypesTestSuite) TestGetDestCallbackDataTransfer() {
+	sender := sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
+	receiver := sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
+
+	packetData := transfertypes.FungibleTokenPacketData{
+		Denom:    ibctesting.TestCoin.Denom,
+		Amount:   ibctesting.TestCoin.Amount.String(),
+		Sender:   sender,
+		Receiver: receiver,
+		Memo:     fmt.Sprintf(`{"dest_callback": {"address": "%s"}}`, sender),
+	}
+	packetDataBytes := packetData.GetBytes()
+
+	expCallbackData := types.CallbackData{
+		CallbackAddress:   sender,
+		SenderAddress:     "",
+		ExecutionGasLimit: 1_000_000,
+		CommitGasLimit:    1_000_000,
 	}
 
-	testCases := []struct {
-		name       string
-		malleate   func()
-		callbackFn func(
-			ctx sdk.Context,
-			packetDataUnmarshaler porttypes.PacketDataUnmarshaler,
-			packet channeltypes.Packet,
-			maxGas uint64,
-		) (types.CallbackData, bool, error)
-		getSrc bool
-	}{
-		{
-			"success: src_callback v1",
-			func() {
-				packetData = transfertypes.FungibleTokenPacketData{
-					Denom:    ibctesting.TestCoin.Denom,
-					Amount:   ibctesting.TestCoin.Amount.String(),
-					Sender:   sender,
-					Receiver: receiver,
-					Memo:     fmt.Sprintf(`{"src_callback": {"address": "%s"}}`, sender),
-				}
+	packetUnmarshaler := transfer.IBCModule{}
 
-				expCallbackData = expSrcCallBack
-
-				s.path.EndpointA.ChannelConfig.Version = transfertypes.V1
-				s.path.EndpointA.ChannelConfig.PortID = transfertypes.ModuleName
-				s.path.EndpointB.ChannelConfig.Version = transfertypes.V1
-				s.path.EndpointB.ChannelConfig.PortID = transfertypes.ModuleName
-			},
-			types.GetSourceCallbackData,
-			true,
-		},
-		{
-			"success: dest_callback v1",
-			func() {
-				packetData = transfertypes.FungibleTokenPacketData{
-					Denom:    ibctesting.TestCoin.Denom,
-					Amount:   ibctesting.TestCoin.Amount.String(),
-					Sender:   sender,
-					Receiver: receiver,
-					Memo:     fmt.Sprintf(`{"dest_callback": {"address": "%s"}}`, sender),
-				}
-
-				expCallbackData = expDstCallBack
-
-				s.path.EndpointA.ChannelConfig.Version = transfertypes.V1
-				s.path.EndpointA.ChannelConfig.PortID = transfertypes.ModuleName
-				s.path.EndpointB.ChannelConfig.Version = transfertypes.V1
-				s.path.EndpointB.ChannelConfig.PortID = transfertypes.ModuleName
-			},
-			types.GetDestCallbackData,
-			false,
-		},
-	}
-
-	for _, tc := range testCases {
-		tc := tc
-		s.Run(tc.name, func() {
-			s.SetupTest()
-
-			tc.malleate()
-
-			transferStack, ok := s.chainA.App.GetIBCKeeper().PortKeeper.Route(transfertypes.ModuleName)
-			s.Require().True(ok)
-
-			packetUnmarshaler, ok := transferStack.(types.CallbacksCompatibleModule)
-			s.Require().True(ok)
-
-			s.path.Setup()
-
-			gasMeter := storetypes.NewGasMeter(2_000_000)
-			ctx := s.chainA.GetContext().WithGasMeter(gasMeter)
-			var packet channeltypes.Packet
-			if tc.getSrc {
-				packet = channeltypes.NewPacket(packetData.GetBytes(), 0, transfertypes.PortID, s.path.EndpointA.ChannelID, transfertypes.PortID, s.path.EndpointB.ChannelID, clienttypes.ZeroHeight(), 0)
-			} else {
-				packet = channeltypes.NewPacket(packetData.GetBytes(), 0, transfertypes.PortID, s.path.EndpointB.ChannelID, transfertypes.PortID, s.path.EndpointA.ChannelID, clienttypes.ZeroHeight(), 0)
-			}
-			callbackData, isCbPacket, err := tc.callbackFn(ctx, packetUnmarshaler, packet, 1_000_000)
-			s.Require().NoError(err)
-			s.Require().True(isCbPacket)
-			s.Require().Equal(expCallbackData, callbackData)
-		})
-	}
+	callbackData, err := types.GetDestCallbackData(packetUnmarshaler, packetDataBytes, ibcmock.PortID, 2_000_000, 1_000_000)
+	s.Require().NoError(err)
+	s.Require().Equal(expCallbackData, callbackData)
 }
 
 func (s *CallbacksTypesTestSuite) TestGetCallbackAddress() {
-	denom := transfertypes.NewDenom(ibctesting.TestCoin.Denom)
+	denom := ibctesting.TestCoin.Denom
 	amount := ibctesting.TestCoin.Amount.String()
 	sender := sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
 	receiver := sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
 
 	testCases := []struct {
 		name       string
-		packetData ibcexported.PacketDataProvider
+		packetData transfertypes.FungibleTokenPacketData
 		expAddress string
 	}{
 		{
 			"success: memo has callbacks in json struct and properly formatted src_callback_address which does not match packet sender",
 			transfertypes.FungibleTokenPacketData{
-				Denom:    denom.Base,
+				Denom:    denom,
 				Amount:   amount,
 				Sender:   sender,
 				Receiver: receiver,
@@ -513,7 +372,7 @@ func (s *CallbacksTypesTestSuite) TestGetCallbackAddress() {
 		{
 			"success: valid src_callback address specified in memo that matches sender",
 			transfertypes.FungibleTokenPacketData{
-				Denom:    denom.Base,
+				Denom:    denom,
 				Amount:   amount,
 				Sender:   sender,
 				Receiver: receiver,
@@ -524,7 +383,7 @@ func (s *CallbacksTypesTestSuite) TestGetCallbackAddress() {
 		{
 			"failure: memo is empty",
 			transfertypes.FungibleTokenPacketData{
-				Denom:    denom.Base,
+				Denom:    denom,
 				Amount:   amount,
 				Sender:   sender,
 				Receiver: receiver,
@@ -535,7 +394,7 @@ func (s *CallbacksTypesTestSuite) TestGetCallbackAddress() {
 		{
 			"failure: memo is not json string",
 			transfertypes.FungibleTokenPacketData{
-				Denom:    denom.Base,
+				Denom:    denom,
 				Amount:   amount,
 				Sender:   sender,
 				Receiver: receiver,
@@ -546,7 +405,7 @@ func (s *CallbacksTypesTestSuite) TestGetCallbackAddress() {
 		{
 			"failure: memo has empty src_callback object",
 			transfertypes.FungibleTokenPacketData{
-				Denom:    denom.Base,
+				Denom:    denom,
 				Amount:   amount,
 				Sender:   sender,
 				Receiver: receiver,
@@ -557,7 +416,7 @@ func (s *CallbacksTypesTestSuite) TestGetCallbackAddress() {
 		{
 			"failure: memo does not have callbacks in json struct",
 			transfertypes.FungibleTokenPacketData{
-				Denom:    denom.Base,
+				Denom:    denom,
 				Amount:   amount,
 				Sender:   sender,
 				Receiver: receiver,
@@ -568,7 +427,7 @@ func (s *CallbacksTypesTestSuite) TestGetCallbackAddress() {
 		{
 			"failure:  memo has src_callback in json struct but does not have address key",
 			transfertypes.FungibleTokenPacketData{
-				Denom:    denom.Base,
+				Denom:    denom,
 				Amount:   amount,
 				Sender:   sender,
 				Receiver: receiver,
@@ -579,7 +438,7 @@ func (s *CallbacksTypesTestSuite) TestGetCallbackAddress() {
 		{
 			"failure: memo has src_callback in json struct but does not have string value for address key",
 			transfertypes.FungibleTokenPacketData{
-				Denom:    denom.Base,
+				Denom:    denom,
 				Amount:   amount,
 				Sender:   sender,
 				Receiver: receiver,
@@ -600,20 +459,20 @@ func (s *CallbacksTypesTestSuite) TestGetCallbackAddress() {
 }
 
 func (s *CallbacksTypesTestSuite) TestUserDefinedGasLimit() {
-	denom := transfertypes.NewDenom(ibctesting.TestCoin.Denom)
+	denom := ibctesting.TestCoin.Denom
 	amount := ibctesting.TestCoin.Amount.String()
 	sender := sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
 	receiver := sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String()
 
 	testCases := []struct {
 		name       string
-		packetData ibcexported.PacketDataProvider
+		packetData transfertypes.FungibleTokenPacketData
 		expUserGas uint64
 	}{
 		{
 			"success: memo is empty",
 			transfertypes.FungibleTokenPacketData{
-				Denom:    denom.Base,
+				Denom:    denom,
 				Amount:   amount,
 				Sender:   sender,
 				Receiver: receiver,
@@ -624,7 +483,7 @@ func (s *CallbacksTypesTestSuite) TestUserDefinedGasLimit() {
 		{
 			"success: memo has user defined gas limit",
 			transfertypes.FungibleTokenPacketData{
-				Denom:    denom.Base,
+				Denom:    denom,
 				Amount:   amount,
 				Sender:   sender,
 				Receiver: receiver,
@@ -635,7 +494,7 @@ func (s *CallbacksTypesTestSuite) TestUserDefinedGasLimit() {
 		{
 			"success: user defined gas limit is zero",
 			transfertypes.FungibleTokenPacketData{
-				Denom:    denom.Base,
+				Denom:    denom,
 				Amount:   amount,
 				Sender:   sender,
 				Receiver: receiver,
@@ -646,7 +505,7 @@ func (s *CallbacksTypesTestSuite) TestUserDefinedGasLimit() {
 		{
 			"failure: memo has empty src_callback object",
 			transfertypes.FungibleTokenPacketData{
-				Denom:    denom.Base,
+				Denom:    denom,
 				Amount:   amount,
 				Sender:   sender,
 				Receiver: receiver,
@@ -657,7 +516,7 @@ func (s *CallbacksTypesTestSuite) TestUserDefinedGasLimit() {
 		{
 			"failure: memo has user defined gas limit as json number",
 			transfertypes.FungibleTokenPacketData{
-				Denom:    denom.Base,
+				Denom:    denom,
 				Amount:   amount,
 				Sender:   sender,
 				Receiver: receiver,
@@ -668,7 +527,7 @@ func (s *CallbacksTypesTestSuite) TestUserDefinedGasLimit() {
 		{
 			"failure: memo has user defined gas limit as negative",
 			transfertypes.FungibleTokenPacketData{
-				Denom:    denom.Base,
+				Denom:    denom,
 				Amount:   amount,
 				Sender:   sender,
 				Receiver: receiver,
@@ -679,7 +538,7 @@ func (s *CallbacksTypesTestSuite) TestUserDefinedGasLimit() {
 		{
 			"failure: memo has user defined gas limit as string",
 			transfertypes.FungibleTokenPacketData{
-				Denom:    denom.Base,
+				Denom:    denom,
 				Amount:   amount,
 				Sender:   sender,
 				Receiver: receiver,
@@ -690,7 +549,7 @@ func (s *CallbacksTypesTestSuite) TestUserDefinedGasLimit() {
 		{
 			"failure: memo has user defined gas limit as empty string",
 			transfertypes.FungibleTokenPacketData{
-				Denom:    denom.Base,
+				Denom:    denom,
 				Amount:   amount,
 				Sender:   sender,
 				Receiver: receiver,
@@ -701,7 +560,7 @@ func (s *CallbacksTypesTestSuite) TestUserDefinedGasLimit() {
 		{
 			"failure: malformed memo",
 			transfertypes.FungibleTokenPacketData{
-				Denom:    denom.Base,
+				Denom:    denom,
 				Amount:   amount,
 				Sender:   sender,
 				Receiver: receiver,

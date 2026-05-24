@@ -3,15 +3,17 @@ package types_test
 import (
 	"fmt"
 
-	"github.com/cosmos/ibc-go/v10/modules/apps/27-interchain-accounts/types"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
+	"github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/types"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
+
+var largeMemo = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum"
 
 func (suite *TypesTestSuite) TestValidateBasic() {
 	testCases := []struct {
 		name       string
 		packetData types.InterchainAccountPacketData
-		expErr     error
+		expPass    bool
 	}{
 		{
 			"success",
@@ -20,7 +22,7 @@ func (suite *TypesTestSuite) TestValidateBasic() {
 				Data: []byte("data"),
 				Memo: "memo",
 			},
-			nil,
+			true,
 		},
 		{
 			"success, empty memo",
@@ -28,7 +30,7 @@ func (suite *TypesTestSuite) TestValidateBasic() {
 				Type: types.EXECUTE_TX,
 				Data: []byte("data"),
 			},
-			nil,
+			true,
 		},
 		{
 			"type unspecified",
@@ -37,7 +39,7 @@ func (suite *TypesTestSuite) TestValidateBasic() {
 				Data: []byte("data"),
 				Memo: "memo",
 			},
-			types.ErrInvalidOutgoingData,
+			false,
 		},
 		{
 			"empty data",
@@ -46,7 +48,7 @@ func (suite *TypesTestSuite) TestValidateBasic() {
 				Data: []byte{},
 				Memo: "memo",
 			},
-			types.ErrInvalidOutgoingData,
+			false,
 		},
 		{
 			"nil data",
@@ -55,16 +57,16 @@ func (suite *TypesTestSuite) TestValidateBasic() {
 				Data: nil,
 				Memo: "memo",
 			},
-			types.ErrInvalidOutgoingData,
+			false,
 		},
 		{
 			"memo too large",
 			types.InterchainAccountPacketData{
 				Type: types.EXECUTE_TX,
 				Data: []byte("data"),
-				Memo: ibctesting.GenerateString(types.MaxMemoCharLength + 1),
+				Memo: largeMemo,
 			},
-			types.ErrInvalidOutgoingData,
+			false,
 		},
 	}
 
@@ -75,11 +77,10 @@ func (suite *TypesTestSuite) TestValidateBasic() {
 
 			err := tc.packetData.ValidateBasic()
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err)
 			} else {
 				suite.Require().Error(err)
-				suite.Require().ErrorIs(err, tc.expErr)
 			}
 		})
 	}
@@ -148,7 +149,7 @@ func (suite *TypesTestSuite) TestPacketDataProvider() {
 			},
 		},
 		{
-			"success: src_callback has string value",
+			"success: src_callback has string valu",
 			types.InterchainAccountPacketData{
 				Type: types.EXECUTE_TX,
 				Data: []byte("data"),

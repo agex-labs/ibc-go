@@ -1,29 +1,19 @@
 package types_test
 
 import (
-	"fmt"
-
 	sdkmath "cosmossdk.io/math"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
-	"github.com/cosmos/cosmos-sdk/x/authz"
+	authz "github.com/cosmos/cosmos-sdk/x/authz"
 
-	"github.com/cosmos/ibc-go/v10/modules/apps/transfer/types"
-	channeltypes "github.com/cosmos/ibc-go/v10/modules/core/04-channel/types"
-	host "github.com/cosmos/ibc-go/v10/modules/core/24-host"
-	ibcerrors "github.com/cosmos/ibc-go/v10/modules/core/errors"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
-	"github.com/cosmos/ibc-go/v10/testing/mock"
-)
-
-const (
-	testMemo1 = `{"wasm":{"contract":"osmo1c3ljch9dfw5kf52nfwpxd2zmj2ese7agnx0p9tenkrryasrle5sqf3ftpg","msg":{"osmosis_swap":{"output_denom":"uosmo","slippage":{"twap":{"slippage_percentage":"20","window_seconds":10}},"receiver":"feeabs/feeabs1efd63aw40lxf3n4mhf7dzhjkr453axurwrhrrw","on_failed_delivery":"do_nothing"}}}}`
-	testMemo2 = `{"forward":{"channel":"channel-11","port":"transfer","receiver":"stars1twfv52yxcyykx2lcvgl42svw46hsm5dd4ww6xy","retries":2,"timeout":1712146014542131200}}`
+	"github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
+	"github.com/cosmos/ibc-go/v8/testing/mock"
 )
 
 func (suite *TypesTestSuite) TestTransferAuthorizationAccept() {
 	var (
-		msgTransfer   *types.MsgTransfer
+		msgTransfer   types.MsgTransfer
 		transferAuthz types.TransferAuthorization
 	)
 
@@ -75,6 +65,30 @@ func (suite *TypesTestSuite) TestTransferAuthorizationAccept() {
 			},
 		},
 		{
+			"success: with multiple allocations",
+			func() {
+				alloc := types.Allocation{
+					SourcePort:    ibctesting.MockPort,
+					SourceChannel: "channel-9",
+					SpendLimit:    ibctesting.TestCoins,
+				}
+
+				transferAuthz.Allocations = append(transferAuthz.Allocations, alloc)
+			},
+			func(res authz.AcceptResponse, err error) {
+				suite.Require().NoError(err)
+
+				suite.Require().True(res.Accept)
+				suite.Require().False(res.Delete)
+
+				updatedAuthz, ok := res.Updated.(*types.TransferAuthorization)
+				suite.Require().True(ok)
+
+				// assert spent spendlimit is removed from the list
+				suite.Require().Len(updatedAuthz.Allocations, 1)
+			},
+		},
+		{
 			"success: with unlimited spend limit of max uint256",
 			func() {
 				transferAuthz.Allocations[0].SpendLimit = sdk.NewCoins(sdk.NewCoin(sdk.DefaultBondDenom, types.UnboundedSpendLimit()))
@@ -85,73 +99,6 @@ func (suite *TypesTestSuite) TestTransferAuthorizationAccept() {
 				suite.Require().True(res.Accept)
 				suite.Require().False(res.Delete)
 				suite.Require().Nil(res.Updated)
-			},
-		},
-		{
-			"success: empty AllowedPacketData and empty memo",
-			func() {
-				allowedList := []string{}
-				transferAuthz.Allocations[0].AllowedPacketData = allowedList
-			},
-			func(res authz.AcceptResponse, err error) {
-				suite.Require().NoError(err)
-
-				suite.Require().True(res.Accept)
-				suite.Require().True(res.Delete)
-				suite.Require().Nil(res.Updated)
-			},
-		},
-		{
-			"success: AllowedPacketData allows any packet",
-			func() {
-				allowedList := []string{"*"}
-				transferAuthz.Allocations[0].AllowedPacketData = allowedList
-				msgTransfer.Memo = testMemo1
-			},
-			func(res authz.AcceptResponse, err error) {
-				suite.Require().NoError(err)
-
-				suite.Require().True(res.Accept)
-				suite.Require().True(res.Delete)
-				suite.Require().Nil(res.Updated)
-			},
-		},
-		{
-			"success: transfer memo allowed",
-			func() {
-				allowedList := []string{testMemo1, testMemo2}
-				transferAuthz.Allocations[0].AllowedPacketData = allowedList
-				msgTransfer.Memo = testMemo1
-			},
-			func(res authz.AcceptResponse, err error) {
-				suite.Require().NoError(err)
-
-				suite.Require().True(res.Accept)
-				suite.Require().True(res.Delete)
-				suite.Require().Nil(res.Updated)
-			},
-		},
-		{
-			"empty AllowedPacketData but not empty memo",
-			func() {
-				allowedList := []string{}
-				transferAuthz.Allocations[0].AllowedPacketData = allowedList
-				msgTransfer.Memo = testMemo1
-			},
-			func(res authz.AcceptResponse, err error) {
-				suite.Require().Error(err)
-			},
-		},
-		{
-			"memo not allowed",
-			func() {
-				allowedList := []string{testMemo1}
-				transferAuthz.Allocations[0].AllowedPacketData = allowedList
-				msgTransfer.Memo = testMemo2
-			},
-			func(res authz.AcceptResponse, err error) {
-				suite.Require().Error(err)
-				suite.Require().ErrorContains(err, fmt.Sprintf("not allowed memo: %s", testMemo2))
 			},
 		},
 		{
@@ -217,34 +164,32 @@ func (suite *TypesTestSuite) TestTransferAuthorizationAccept() {
 		suite.Run(tc.name, func() {
 			suite.SetupTest()
 
-			path := ibctesting.NewTransferPath(suite.chainA, suite.chainB)
-			path.Setup()
+			path := NewTransferPath(suite.chainA, suite.chainB)
+			suite.coordinator.Setup(path)
 
 			transferAuthz = types.TransferAuthorization{
 				Allocations: []types.Allocation{
 					{
 						SourcePort:    path.EndpointA.ChannelConfig.PortID,
 						SourceChannel: path.EndpointA.ChannelID,
-						SpendLimit:    sdk.NewCoins(ibctesting.TestCoin),
+						SpendLimit:    ibctesting.TestCoins,
 						AllowList:     []string{ibctesting.TestAccAddress},
 					},
 				},
 			}
 
-			msgTransfer = types.NewMsgTransfer(
-				path.EndpointA.ChannelConfig.PortID,
-				path.EndpointA.ChannelID,
-				ibctesting.TestCoin,
-				suite.chainA.SenderAccount.GetAddress().String(),
-				ibctesting.TestAccAddress,
-				suite.chainB.GetTimeoutHeight(),
-				0,
-				"",
-			)
+			msgTransfer = types.MsgTransfer{
+				SourcePort:    path.EndpointA.ChannelConfig.PortID,
+				SourceChannel: path.EndpointA.ChannelID,
+				Token:         ibctesting.TestCoin,
+				Sender:        suite.chainA.SenderAccount.GetAddress().String(),
+				Receiver:      ibctesting.TestAccAddress,
+				TimeoutHeight: suite.chainB.GetTimeoutHeight(),
+			}
 
 			tc.malleate()
 
-			res, err := transferAuthz.Accept(suite.chainA.GetContext(), msgTransfer)
+			res, err := transferAuthz.Accept(suite.chainA.GetContext(), &msgTransfer)
 			tc.assertResult(res, err)
 		})
 	}
@@ -261,19 +206,19 @@ func (suite *TypesTestSuite) TestTransferAuthorizationValidateBasic() {
 	testCases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"success",
 			func() {},
-			nil,
+			true,
 		},
 		{
 			"success: empty allow list",
 			func() {
 				transferAuthz.Allocations[0].AllowList = []string{}
 			},
-			nil,
+			true,
 		},
 		{
 			"success: with multiple allocations",
@@ -281,90 +226,83 @@ func (suite *TypesTestSuite) TestTransferAuthorizationValidateBasic() {
 				allocation := types.Allocation{
 					SourcePort:    types.PortID,
 					SourceChannel: "channel-1",
-					SpendLimit:    sdk.NewCoins(ibctesting.TestCoin),
+					SpendLimit:    sdk.NewCoins(sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(100))),
 					AllowList:     []string{},
 				}
 
 				transferAuthz.Allocations = append(transferAuthz.Allocations, allocation)
 			},
-			nil,
+			true,
 		},
 		{
 			"success: with unlimited spend limit of max uint256",
 			func() {
 				transferAuthz.Allocations[0].SpendLimit = sdk.NewCoins(sdk.NewCoin(sdk.DefaultBondDenom, types.UnboundedSpendLimit()))
 			},
-			nil,
-		},
-		{
-			"success: wildcard allowed packet data",
-			func() {
-				transferAuthz.Allocations[0].AllowedPacketData = []string{"*"}
-			},
-			nil,
+			true,
 		},
 		{
 			"empty allocations",
 			func() {
 				transferAuthz = types.TransferAuthorization{Allocations: []types.Allocation{}}
 			},
-			types.ErrInvalidAuthorization,
+			false,
 		},
 		{
 			"nil allocations",
 			func() {
 				transferAuthz = types.TransferAuthorization{}
 			},
-			types.ErrInvalidAuthorization,
+			false,
 		},
 		{
 			"nil spend limit coins",
 			func() {
 				transferAuthz.Allocations[0].SpendLimit = nil
 			},
-			ibcerrors.ErrInvalidCoins,
+			false,
 		},
 		{
 			"invalid spend limit coins",
 			func() {
 				transferAuthz.Allocations[0].SpendLimit = sdk.Coins{sdk.Coin{Denom: ""}}
 			},
-			ibcerrors.ErrInvalidCoins,
+			false,
 		},
 		{
 			"duplicate entry in allow list",
 			func() {
 				transferAuthz.Allocations[0].AllowList = []string{ibctesting.TestAccAddress, ibctesting.TestAccAddress}
 			},
-			types.ErrInvalidAuthorization,
+			false,
 		},
 		{
 			"invalid port identifier",
 			func() {
 				transferAuthz.Allocations[0].SourcePort = ""
 			},
-			host.ErrInvalidID,
+			false,
 		},
 		{
 			"invalid channel identifier",
 			func() {
 				transferAuthz.Allocations[0].SourceChannel = ""
 			},
-			host.ErrInvalidID,
+			false,
 		},
 		{
-			"duplicate channel ID",
-			func() {
+			name: "duplicate channel ID",
+			malleate: func() {
 				allocation := types.Allocation{
 					SourcePort:    mock.PortID,
 					SourceChannel: transferAuthz.Allocations[0].SourceChannel,
-					SpendLimit:    sdk.NewCoins(ibctesting.TestCoin),
+					SpendLimit:    sdk.NewCoins(sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(100))),
 					AllowList:     []string{ibctesting.TestAccAddress},
 				}
 
 				transferAuthz.Allocations = append(transferAuthz.Allocations, allocation)
 			},
-			channeltypes.ErrInvalidChannel,
+			expPass: false,
 		},
 	}
 
@@ -377,7 +315,7 @@ func (suite *TypesTestSuite) TestTransferAuthorizationValidateBasic() {
 					{
 						SourcePort:    mock.PortID,
 						SourceChannel: ibctesting.FirstChannelID,
-						SpendLimit:    sdk.NewCoins(ibctesting.TestCoin),
+						SpendLimit:    sdk.NewCoins(sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(100))),
 						AllowList:     []string{ibctesting.TestAccAddress},
 					},
 				},
@@ -387,10 +325,10 @@ func (suite *TypesTestSuite) TestTransferAuthorizationValidateBasic() {
 
 			err := transferAuthz.ValidateBasic()
 
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err)
 			} else {
-				suite.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}

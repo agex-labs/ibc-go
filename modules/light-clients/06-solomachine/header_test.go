@@ -1,11 +1,9 @@
 package solomachine_test
 
 import (
-	"errors"
-
-	"github.com/cosmos/ibc-go/v10/modules/core/exported"
-	solomachine "github.com/cosmos/ibc-go/v10/modules/light-clients/06-solomachine"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	solomachine "github.com/cosmos/ibc-go/v8/modules/light-clients/06-solomachine"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
 func (suite *SoloMachineTestSuite) TestHeaderValidateBasic() {
@@ -15,14 +13,14 @@ func (suite *SoloMachineTestSuite) TestHeaderValidateBasic() {
 		header := sm.CreateHeader(sm.Diversifier)
 
 		cases := []struct {
-			name   string
-			header *solomachine.Header
-			expErr error
+			name    string
+			header  *solomachine.Header
+			expPass bool
 		}{
 			{
 				"valid header",
 				header,
-				nil,
+				true,
 			},
 			{
 				"timestamp is zero",
@@ -32,7 +30,7 @@ func (suite *SoloMachineTestSuite) TestHeaderValidateBasic() {
 					NewPublicKey:   header.NewPublicKey,
 					NewDiversifier: header.NewDiversifier,
 				},
-				errors.New("timestamp cannot be zero: invalid client header"),
+				false,
 			},
 			{
 				"signature is empty",
@@ -42,7 +40,7 @@ func (suite *SoloMachineTestSuite) TestHeaderValidateBasic() {
 					NewPublicKey:   header.NewPublicKey,
 					NewDiversifier: header.NewDiversifier,
 				},
-				errors.New("signature cannot be empty: invalid client header"),
+				false,
 			},
 			{
 				"diversifier contains only spaces",
@@ -52,7 +50,7 @@ func (suite *SoloMachineTestSuite) TestHeaderValidateBasic() {
 					NewPublicKey:   header.NewPublicKey,
 					NewDiversifier: " ",
 				},
-				errors.New("diversifier cannot contain only spaces: invalid client header"),
+				false,
 			},
 			{
 				"public key is nil",
@@ -62,7 +60,7 @@ func (suite *SoloMachineTestSuite) TestHeaderValidateBasic() {
 					NewPublicKey:   nil,
 					NewDiversifier: header.NewDiversifier,
 				},
-				errors.New("new public key cannot be empty: invalid client header"),
+				false,
 			},
 		}
 
@@ -74,11 +72,10 @@ func (suite *SoloMachineTestSuite) TestHeaderValidateBasic() {
 			suite.Run(tc.name, func() {
 				err := tc.header.ValidateBasic()
 
-				if tc.expErr == nil {
+				if tc.expPass {
 					suite.Require().NoError(err)
 				} else {
 					suite.Require().Error(err)
-					suite.Require().ErrorContains(err, tc.expErr.Error())
 				}
 			})
 		}

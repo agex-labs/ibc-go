@@ -1,15 +1,15 @@
 package keeper_test
 
 import (
-	"errors"
+	"fmt"
 	"testing"
 
 	testifysuite "github.com/stretchr/testify/suite"
 
-	"github.com/cosmos/ibc-go/v10/modules/core/03-connection/types"
-	commitmenttypes "github.com/cosmos/ibc-go/v10/modules/core/23-commitment/types"
-	"github.com/cosmos/ibc-go/v10/modules/core/exported"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
+	"github.com/cosmos/ibc-go/v8/modules/core/03-connection/types"
+	commitmenttypes "github.com/cosmos/ibc-go/v8/modules/core/23-commitment/types"
+	"github.com/cosmos/ibc-go/v8/modules/core/exported"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
 type KeeperTestSuite struct {
@@ -34,21 +34,21 @@ func TestKeeperTestSuite(t *testing.T) {
 
 func (suite *KeeperTestSuite) TestSetAndGetConnection() {
 	path := ibctesting.NewPath(suite.chainA, suite.chainB)
-	path.SetupClients()
+	suite.coordinator.SetupClients(path)
 	firstConnection := "connection-0"
 
 	// check first connection does not exist
 	_, existed := suite.chainA.App.GetIBCKeeper().ConnectionKeeper.GetConnection(suite.chainA.GetContext(), firstConnection)
 	suite.Require().False(existed)
 
-	path.CreateConnections()
+	suite.coordinator.CreateConnections(path)
 	_, existed = suite.chainA.App.GetIBCKeeper().ConnectionKeeper.GetConnection(suite.chainA.GetContext(), firstConnection)
 	suite.Require().True(existed)
 }
 
 func (suite *KeeperTestSuite) TestSetAndGetClientConnectionPaths() {
 	path := ibctesting.NewPath(suite.chainA, suite.chainB)
-	path.SetupClients()
+	suite.coordinator.SetupClients(path)
 
 	_, existed := suite.chainA.App.GetIBCKeeper().ConnectionKeeper.GetClientConnectionPaths(suite.chainA.GetContext(), path.EndpointA.ClientID)
 	suite.False(existed)
@@ -61,15 +61,15 @@ func (suite *KeeperTestSuite) TestSetAndGetClientConnectionPaths() {
 }
 
 // create 2 connections: A0 - B0, A1 - B1
-func (suite *KeeperTestSuite) TestGetAllConnections() {
+func (suite KeeperTestSuite) TestGetAllConnections() { //nolint:govet // this is a test, we are okay with copying locks
 	path1 := ibctesting.NewPath(suite.chainA, suite.chainB)
-	path1.SetupConnections()
+	suite.coordinator.SetupConnections(path1)
 
 	path2 := ibctesting.NewPath(suite.chainA, suite.chainB)
 	path2.EndpointA.ClientID = path1.EndpointA.ClientID
 	path2.EndpointB.ClientID = path1.EndpointB.ClientID
 
-	path2.CreateConnections()
+	suite.coordinator.CreateConnections(path2)
 
 	counterpartyB0 := types.NewCounterparty(path1.EndpointB.ClientID, path1.EndpointB.ConnectionID, suite.chainB.GetPrefix()) // connection B0
 	counterpartyB1 := types.NewCounterparty(path2.EndpointB.ClientID, path2.EndpointB.ConnectionID, suite.chainB.GetPrefix()) // connection B1
@@ -93,16 +93,16 @@ func (suite *KeeperTestSuite) TestGetAllConnections() {
 
 // the test creates 2 clients path.EndpointA.ClientID0 and path.EndpointA.ClientID1. path.EndpointA.ClientID0 has a single
 // connection and path.EndpointA.ClientID1 has 2 connections.
-func (suite *KeeperTestSuite) TestGetAllClientConnectionPaths() {
+func (suite KeeperTestSuite) TestGetAllClientConnectionPaths() { //nolint:govet // this is a test, we are okay with copying locks
 	path1 := ibctesting.NewPath(suite.chainA, suite.chainB)
 	path2 := ibctesting.NewPath(suite.chainA, suite.chainB)
-	path1.SetupConnections()
-	path2.SetupConnections()
+	suite.coordinator.SetupConnections(path1)
+	suite.coordinator.SetupConnections(path2)
 
 	path3 := ibctesting.NewPath(suite.chainA, suite.chainB)
 	path3.EndpointA.ClientID = path2.EndpointA.ClientID
 	path3.EndpointB.ClientID = path2.EndpointB.ClientID
-	path3.CreateConnections()
+	suite.coordinator.CreateConnections(path3)
 
 	expPaths := []types.ConnectionPaths{
 		types.NewConnectionPaths(path1.EndpointA.ClientID, []string{path1.EndpointA.ConnectionID}),
@@ -112,6 +112,54 @@ func (suite *KeeperTestSuite) TestGetAllClientConnectionPaths() {
 	connPaths := suite.chainA.App.GetIBCKeeper().ConnectionKeeper.GetAllClientConnectionPaths(suite.chainA.GetContext())
 	suite.Require().Len(connPaths, 2)
 	suite.Require().Equal(expPaths, connPaths)
+}
+
+// TestGetTimestampAtHeight verifies if the clients on each chain return the
+// correct timestamp for the other chain.
+func (suite *KeeperTestSuite) TestGetTimestampAtHeight() {
+	var (
+		connection types.ConnectionEnd
+		height     exported.Height
+	)
+
+	cases := []struct {
+		msg      string
+		malleate func()
+		expPass  bool
+	}{
+		{"verification success", func() {
+			path := ibctesting.NewPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(path)
+			connection = path.EndpointA.GetConnection()
+			height = suite.chainB.LastHeader.GetHeight()
+		}, true},
+		{"client state not found", func() {}, false},
+		{"consensus state not found", func() {
+			path := ibctesting.NewPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(path)
+			connection = path.EndpointA.GetConnection()
+			height = suite.chainB.LastHeader.GetHeight().Increment()
+		}, false},
+	}
+
+	for _, tc := range cases {
+		suite.Run(fmt.Sprintf("Case %s", tc.msg), func() {
+			suite.SetupTest() // reset
+
+			tc.malleate()
+
+			actualTimestamp, err := suite.chainA.App.GetIBCKeeper().ConnectionKeeper.GetTimestampAtHeight(
+				suite.chainA.GetContext(), connection, height,
+			)
+
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().EqualValues(uint64(suite.chainB.LastHeader.GetTime().UnixNano()), actualTimestamp)
+			} else {
+				suite.Require().Error(err)
+			}
+		})
+	}
 }
 
 func (suite *KeeperTestSuite) TestLocalhostConnectionEndCreation() {
@@ -137,16 +185,16 @@ func (suite *KeeperTestSuite) TestDefaultSetParams() {
 	suite.Require().Equal(expParams, params)
 }
 
-// TestSetAndGetParams tests that param setting and retrieval works properly
+// TestParams tests that param setting and retrieval works properly
 func (suite *KeeperTestSuite) TestSetAndGetParams() {
 	testCases := []struct {
-		name   string
-		input  types.Params
-		expErr error
+		name    string
+		input   types.Params
+		expPass bool
 	}{
-		{"success: set default params", types.DefaultParams(), nil},
-		{"success: valid value for MaxExpectedTimePerBlock", types.NewParams(10), nil},
-		{"failure: invalid value for MaxExpectedTimePerBlock", types.NewParams(0), errors.New("MaxExpectedTimePerBlock cannot be zero")},
+		{"success: set default params", types.DefaultParams(), true},
+		{"success: valid value for MaxExpectedTimePerBlock", types.NewParams(10), true},
+		{"failure: invalid value for MaxExpectedTimePerBlock", types.NewParams(0), false},
 	}
 
 	for _, tc := range testCases {
@@ -157,14 +205,13 @@ func (suite *KeeperTestSuite) TestSetAndGetParams() {
 			ctx := suite.chainA.GetContext()
 			err := tc.input.Validate()
 			suite.chainA.GetSimApp().IBCKeeper.ConnectionKeeper.SetParams(ctx, tc.input)
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err)
 				expected := tc.input
 				p := suite.chainA.GetSimApp().IBCKeeper.ConnectionKeeper.GetParams(ctx)
 				suite.Require().Equal(expected, p)
 			} else {
 				suite.Require().Error(err)
-				suite.Require().Equal(err.Error(), tc.expErr.Error())
 			}
 		})
 	}

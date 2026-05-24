@@ -1,10 +1,8 @@
 // @ts-check
 // Note: type annotations allow type checking and IDEs autocompletion
 
-import { Highlight, themes } from "prism-react-renderer";
-
-const lightCodeTheme = themes.github;
-const darkCodeTheme = themes.dracula;
+const lightCodeTheme = require("prism-react-renderer/themes/github");
+const darkCodeTheme = require("prism-react-renderer/themes/dracula");
 
 /** @type {import('@docusaurus/types').Config} */
 const config = {
@@ -24,7 +22,7 @@ const config = {
   organizationName: "cosmos", // Usually your GitHub org/user name.
   projectName: "ibc-go", // Usually your repo name.
   deploymentBranch: "gh-pages",
-  trailingSlash: true,
+  trailingSlash: false,
 
   onBrokenLinks: "log",
   onBrokenMarkdownLinks: "log",
@@ -49,46 +47,33 @@ const config = {
           // Exclude template markdown files from the docs
           exclude: ["**/*.template.md"],
           // Select the latest version
-          lastVersion: "v8.5.x",
+          lastVersion: "v7.3.x",
           // Assign banners to specific versions
           versions: {
             current: {
               path: "main",
               banner: "unreleased",
             },
-            "v8.5.x": {
-              path: "v8",
+            "v7.3.x": {
+              path: "v7.3.x",
               banner: "none",
             },
-            "v7.8.x": {
-              path: "v7",
+            "v6.2.x": {
+              path: "v6.2.x",
               banner: "none",
             },
-            "v6.3.x": {
-              path: "v6",
+            "v5.3.x": {
+              path: "v5.3.x",
               banner: "none",
             },
-            "v5.4.x": {
-              path: "v5",
-              banner: "none",
-            },
-            "v4.6.x": {
-              path: "v4",
+            "v4.4.x": {
+              path: "v4.4.x",
               banner: "none",
             },
           },
         },
         theme: {
           customCss: require.resolve("./src/css/custom.css"),
-        },
-        gtag: {
-          trackingID: "G-HP8ZXWVLJG",
-          anonymizeIP: true,
-        },
-        sitemap: {
-          changefreq: "weekly",
-          priority: 0.5,
-          filename: "sitemap.xml",
         },
       }),
     ],
@@ -97,13 +82,13 @@ const config = {
   themeConfig:
     /** @type {import('@docusaurus/preset-classic').ThemeConfig} */
     ({
-      image: "img/ibc-go-docs-social-card.png",
+      image: "img/ibc-go-image.png",
       navbar: {
         logo: {
           alt: "IBC Logo",
           src: "img/black-ibc-logo.svg",
           srcDark: "img/white-ibc-logo.svg",
-          href: "/",
+          href: "/main/",
         },
         items: [
           {
@@ -165,7 +150,7 @@ const config = {
             items: [
               {
                 label: "Discord",
-                href: "https://discord.com/invite/interchain",
+                href: "https://discord.gg/Wtmk6ZNa8G",
               },
               {
                 label: "Twitter",
@@ -227,37 +212,11 @@ const config = {
       prism: {
         theme: lightCodeTheme,
         darkTheme: darkCodeTheme,
-        additionalLanguages: ["protobuf", "go", "go-module", "yaml", "toml", "diff"],
-        magicComments: [
-          // Remember to extend the default highlight class name as well!
-          {
-            className: 'theme-code-block-highlighted-line',
-            line: 'highlight-next-line',
-            block: { start: 'highlight-start', end: 'highlight-end' },
-          },
-          {
-            className: 'code-block-minus-diff-line',
-            line: 'minus-diff-line',
-            block: { start: 'minus-diff-start', end: 'minus-diff-end' },
-          },
-          {
-            className: 'code-block-plus-diff-line',
-            line: 'plus-diff-line',
-            block: { start: 'plus-diff-start', end: 'plus-diff-end' },
-          },
-        ],
+        additionalLanguages: ["protobuf", "go-module"],
       },
     }),
-  themes: ["docusaurus-theme-github-codeblock"],
+  themes: ["@you54f/theme-github-codeblock"],
   plugins: [
-    [
-      'docusaurus-pushfeedback', {
-        project: '3mpmaho4fa',
-        buttonPosition: 'center-right',
-        modalPosition: 'sidebar-right',
-        buttonStyle: 'dark',
-      }
-    ],
     [
       "@docusaurus/plugin-content-docs",
       {
@@ -294,19 +253,11 @@ const config = {
         // makes the default page next in production
         redirects: [
           {
-            from: ["/master", "/next"],
+            from: ["/", "/master", "/next", "/docs"],
             to: "/main/",
           },
-          {
-            from: ["/", "/docs"],
-            to: "/v8/",
-          }
         ],
       },
-    ],
-    [
-      "@gracefullight/docusaurus-plugin-microsoft-clarity",
-      { projectId: "idk9udvhuu" },
     ],
     [
       require.resolve("@easyops-cn/docusaurus-search-local"),
@@ -327,25 +278,6 @@ const config = {
           return postcssOptions;
         },
       };
-    },
-  ],
-  scripts: [
-    {
-      src: "https://widget.kapa.ai/kapa-widget.bundle.js",
-      "data-website-id": "33cd677e-ea9e-437e-a3c1-dbacbe03afc1",
-      "data-project-name": "Interchain",
-      "data-user-analytics-fingerprint-enabled": "true",
-      "data-project-color": "#1878FF",
-      "data-modal-title": "IBC Docs AI",
-      "data-modal-disclaimer": "This is a custom LLM for the Interchain Stack with access to developer documentation and resources across the core Cosmos components. Please note that answers are generated by an AI so please use your best judgement before implementing.",
-      "data-modal-ask-ai-input-placeholder": "Ask me a question about IBC...",
-      "data-modal-disclaimer-text-color": "#000000",
-      "data-modal-disclaimer-font-size": "14px",
-      "data-modal-image":
-        "/img/black-ibc-logo-400x400.svg",
-      "data-project-logo":
-        "/img/spirograph-white.svg",
-      async: true,
     },
   ],
 };

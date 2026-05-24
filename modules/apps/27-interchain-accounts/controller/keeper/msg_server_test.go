@@ -5,106 +5,99 @@ import (
 
 	"github.com/cosmos/gogoproto/proto"
 
+	sdkmath "cosmossdk.io/math"
+
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 
-	"github.com/cosmos/ibc-go/v10/modules/apps/27-interchain-accounts/controller/keeper"
-	"github.com/cosmos/ibc-go/v10/modules/apps/27-interchain-accounts/controller/types"
-	icatypes "github.com/cosmos/ibc-go/v10/modules/apps/27-interchain-accounts/types"
-	connectiontypes "github.com/cosmos/ibc-go/v10/modules/core/03-connection/types"
-	channeltypes "github.com/cosmos/ibc-go/v10/modules/core/04-channel/types"
-	ibcerrors "github.com/cosmos/ibc-go/v10/modules/core/errors"
-	ibctesting "github.com/cosmos/ibc-go/v10/testing"
+	"github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/controller/keeper"
+	"github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/controller/types"
+	icatypes "github.com/cosmos/ibc-go/v8/modules/apps/27-interchain-accounts/types"
+	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+	host "github.com/cosmos/ibc-go/v8/modules/core/24-host"
+	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 )
 
 func (suite *KeeperTestSuite) TestRegisterInterchainAccount_MsgServer() {
 	var (
 		msg               *types.MsgRegisterInterchainAccount
-		expectedOrderding channeltypes.Order
 		expectedChannelID = "channel-0"
 	)
 
 	testCases := []struct {
 		name     string
+		expPass  bool
 		malleate func()
-		expErr   error
 	}{
 		{
 			"success",
+			true,
 			func() {},
-			nil,
-		},
-		{
-			"success: ordering falls back to UNORDERED if not specified",
-			func() {
-				msg.Ordering = channeltypes.NONE
-				expectedOrderding = channeltypes.UNORDERED
-			},
-			nil,
-		},
-		{
-			"success: non-empty owner address is valid",
-			func() {
-				msg.Owner = "<invalid-owner>"
-			},
-			nil,
 		},
 		{
 			"invalid connection id",
+			false,
 			func() {
 				msg.ConnectionId = "connection-100"
 			},
-			connectiontypes.ErrConnectionNotFound,
+		},
+		{
+			"non-empty owner address is valid",
+			true,
+			func() {
+				msg.Owner = "<invalid-owner>"
+			},
 		},
 		{
 			"empty address invalid",
+			false,
 			func() {
 				msg.Owner = ""
 			},
-			icatypes.ErrInvalidAccountAddress,
+		},
+		{
+			"port is already bound for owner but capability is claimed by another module",
+			false,
+			func() {
+				capability := suite.chainA.GetSimApp().IBCKeeper.PortKeeper.BindPort(suite.chainA.GetContext(), TestPortID)
+				err := suite.chainA.GetSimApp().TransferKeeper.ClaimCapability(suite.chainA.GetContext(), capability, host.PortPath(TestPortID))
+				suite.Require().NoError(err)
+			},
 		},
 	}
 
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		for _, tc := range testCases {
-			tc := tc
+	for _, tc := range testCases {
+		tc := tc
 
-			suite.Run(tc.name, func() {
-				expectedOrderding = ordering
+		suite.Run(tc.name, func() {
+			suite.SetupTest()
 
-				suite.SetupTest()
+			path := NewICAPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(path)
 
-				path := NewICAPath(suite.chainA, suite.chainB, ordering)
-				path.SetupConnections()
+			msg = types.NewMsgRegisterInterchainAccount(ibctesting.FirstConnectionID, ibctesting.TestAccAddress, "")
 
-				msg = types.NewMsgRegisterInterchainAccount(ibctesting.FirstConnectionID, ibctesting.TestAccAddress, "", ordering)
+			tc.malleate()
 
-				tc.malleate()
+			ctx := suite.chainA.GetContext()
+			msgServer := keeper.NewMsgServerImpl(&suite.chainA.GetSimApp().ICAControllerKeeper)
+			res, err := msgServer.RegisterInterchainAccount(ctx, msg)
 
-				ctx := suite.chainA.GetContext()
-				msgServer := keeper.NewMsgServerImpl(&suite.chainA.GetSimApp().ICAControllerKeeper)
-				res, err := msgServer.RegisterInterchainAccount(ctx, msg)
+			if tc.expPass {
+				suite.Require().NoError(err)
+				suite.Require().NotNil(res)
+				suite.Require().Equal(expectedChannelID, res.ChannelId)
 
-				if tc.expErr == nil {
-					suite.Require().NoError(err)
-					suite.Require().NotNil(res)
-					suite.Require().Equal(expectedChannelID, res.ChannelId)
+				events := ctx.EventManager().Events()
+				suite.Require().Len(events, 2)
+				suite.Require().Equal(events[0].Type, channeltypes.EventTypeChannelOpenInit)
+				suite.Require().Equal(events[1].Type, sdk.EventTypeMessage)
+			} else {
+				suite.Require().Error(err)
+				suite.Require().Nil(res)
+			}
+		})
 
-					events := ctx.EventManager().Events()
-					suite.Require().Len(events, 2)
-					suite.Require().Equal(events[0].Type, channeltypes.EventTypeChannelOpenInit)
-					suite.Require().Equal(events[1].Type, sdk.EventTypeMessage)
-
-					path.EndpointA.ChannelConfig.PortID = res.PortId
-					path.EndpointA.ChannelID = res.ChannelId
-					channel := path.EndpointA.GetChannel()
-					suite.Require().Equal(expectedOrderding, channel.Ordering)
-				} else {
-					suite.Require().ErrorIs(err, tc.expErr)
-					suite.Require().Nil(res)
-				}
-			})
-		}
 	}
 }
 
@@ -117,91 +110,100 @@ func (suite *KeeperTestSuite) TestSubmitTx() {
 	testCases := []struct {
 		name     string
 		malleate func()
-		expErr   error
+		expPass  bool
 	}{
 		{
 			"success", func() {
 			},
-			nil,
+			true,
 		},
 		{
 			"failure - owner address is empty", func() {
 				msg.Owner = ""
 			},
-			icatypes.ErrInvalidAccountAddress,
+			false,
 		},
 		{
 			"failure - active channel does not exist for connection ID", func() {
 				msg.Owner = TestOwnerAddress
 				msg.ConnectionId = "connection-100"
 			},
-			icatypes.ErrActiveChannelNotFound,
+			false,
 		},
 		{
 			"failure - active channel does not exist for port ID", func() {
 				msg.Owner = "invalid-owner"
 			},
-			icatypes.ErrActiveChannelNotFound,
+			false,
+		},
+		{
+			"failure - controller module does not own capability for this channel", func() {
+				msg.Owner = "invalid-owner"
+				portID, err := icatypes.NewControllerPortID(msg.Owner)
+				suite.Require().NoError(err)
+
+				// set the active channel with the incorrect portID in order to reach the capability check
+				suite.chainA.GetSimApp().ICAControllerKeeper.SetActiveChannelID(suite.chainA.GetContext(), path.EndpointA.ConnectionID, portID, path.EndpointA.ChannelID)
+			},
+			false,
 		},
 	}
 
-	for _, ordering := range []channeltypes.Order{channeltypes.UNORDERED, channeltypes.ORDERED} {
-		for _, tc := range testCases {
-			tc := tc
+	for _, tc := range testCases {
+		tc := tc
 
-			suite.Run(tc.name, func() {
-				suite.SetupTest()
+		suite.Run(tc.name, func() {
+			suite.SetupTest()
 
-				owner := TestOwnerAddress
-				path = NewICAPath(suite.chainA, suite.chainB, ordering)
-				path.SetupConnections()
+			owner := TestOwnerAddress
+			path = NewICAPath(suite.chainA, suite.chainB)
+			suite.coordinator.SetupConnections(path)
 
-				err := SetupICAPath(path, owner)
+			err := SetupICAPath(path, owner)
+			suite.Require().NoError(err)
+
+			portID, err := icatypes.NewControllerPortID(TestOwnerAddress)
+			suite.Require().NoError(err)
+
+			// get the address of the interchain account stored in state during handshake step
+			interchainAccountAddr, found := suite.chainA.GetSimApp().ICAControllerKeeper.GetInterchainAccountAddress(suite.chainA.GetContext(), path.EndpointA.ConnectionID, portID)
+			suite.Require().True(found)
+
+			// create bank transfer message that will execute on the host chain
+			icaMsg := &banktypes.MsgSend{
+				FromAddress: interchainAccountAddr,
+				ToAddress:   suite.chainB.SenderAccount.GetAddress().String(),
+				Amount:      sdk.NewCoins(sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(100))),
+			}
+
+			data, err := icatypes.SerializeCosmosTx(suite.chainA.GetSimApp().AppCodec(), []proto.Message{icaMsg}, icatypes.EncodingProtobuf)
+			suite.Require().NoError(err)
+
+			packetData := icatypes.InterchainAccountPacketData{
+				Type: icatypes.EXECUTE_TX,
+				Data: data,
+				Memo: "memo",
+			}
+
+			timeoutTimestamp := uint64(suite.chainA.GetContext().BlockTime().Add(time.Minute).UnixNano())
+			connectionID := path.EndpointA.ConnectionID
+
+			msg = types.NewMsgSendTx(owner, connectionID, timeoutTimestamp, packetData)
+
+			tc.malleate() // malleate mutates test data
+
+			ctx := suite.chainA.GetContext()
+			msgServer := keeper.NewMsgServerImpl(&suite.chainA.GetSimApp().ICAControllerKeeper)
+			res, err := msgServer.SendTx(ctx, msg)
+
+			if tc.expPass {
 				suite.Require().NoError(err)
-
-				portID, err := icatypes.NewControllerPortID(TestOwnerAddress)
-				suite.Require().NoError(err)
-
-				// get the address of the interchain account stored in state during handshake step
-				interchainAccountAddr, found := suite.chainA.GetSimApp().ICAControllerKeeper.GetInterchainAccountAddress(suite.chainA.GetContext(), path.EndpointA.ConnectionID, portID)
-				suite.Require().True(found)
-
-				// create bank transfer message that will execute on the host chain
-				icaMsg := &banktypes.MsgSend{
-					FromAddress: interchainAccountAddr,
-					ToAddress:   suite.chainB.SenderAccount.GetAddress().String(),
-					Amount:      sdk.NewCoins(ibctesting.TestCoin),
-				}
-
-				data, err := icatypes.SerializeCosmosTx(suite.chainA.GetSimApp().AppCodec(), []proto.Message{icaMsg}, icatypes.EncodingProtobuf)
-				suite.Require().NoError(err)
-
-				packetData := icatypes.InterchainAccountPacketData{
-					Type: icatypes.EXECUTE_TX,
-					Data: data,
-					Memo: "memo",
-				}
-
-				timeoutTimestamp := uint64(suite.chainA.GetContext().BlockTime().Add(time.Minute).UnixNano())
-				connectionID := path.EndpointA.ConnectionID
-
-				msg = types.NewMsgSendTx(owner, connectionID, timeoutTimestamp, packetData)
-
-				tc.malleate() // malleate mutates test data
-
-				ctx := suite.chainA.GetContext()
-				msgServer := keeper.NewMsgServerImpl(&suite.chainA.GetSimApp().ICAControllerKeeper)
-				res, err := msgServer.SendTx(ctx, msg)
-
-				if tc.expErr == nil {
-					suite.Require().NoError(err)
-					suite.Require().NotNil(res)
-				} else {
-					suite.Require().ErrorIs(err, tc.expErr)
-					suite.Require().Nil(res)
-				}
-			})
-		}
+				suite.Require().NotNil(res)
+			} else {
+				suite.Require().Error(err)
+				suite.Require().Nil(res)
+			}
+		})
 	}
 }
 
@@ -209,34 +211,34 @@ func (suite *KeeperTestSuite) TestSubmitTx() {
 func (suite *KeeperTestSuite) TestUpdateParams() {
 	signer := suite.chainA.GetSimApp().TransferKeeper.GetAuthority()
 	testCases := []struct {
-		name   string
-		msg    *types.MsgUpdateParams
-		expErr error
+		name    string
+		msg     *types.MsgUpdateParams
+		expPass bool
 	}{
 		{
 			"success: valid signer and default params",
 			types.NewMsgUpdateParams(signer, types.NewParams(!types.DefaultControllerEnabled)),
-			nil,
+			true,
 		},
 		{
 			"failure: malformed signer address",
 			types.NewMsgUpdateParams(ibctesting.InvalidID, types.DefaultParams()),
-			ibcerrors.ErrUnauthorized,
+			false,
 		},
 		{
 			"failure: empty signer address",
 			types.NewMsgUpdateParams("", types.DefaultParams()),
-			ibcerrors.ErrUnauthorized,
+			false,
 		},
 		{
 			"failure: whitespace signer address",
 			types.NewMsgUpdateParams("    ", types.DefaultParams()),
-			ibcerrors.ErrUnauthorized,
+			false,
 		},
 		{
 			"failure: unauthorized signer address",
 			types.NewMsgUpdateParams(ibctesting.TestAccAddress, types.DefaultParams()),
-			ibcerrors.ErrUnauthorized,
+			false,
 		},
 	}
 
@@ -246,12 +248,12 @@ func (suite *KeeperTestSuite) TestUpdateParams() {
 		suite.Run(tc.name, func() {
 			suite.SetupTest()
 			_, err := suite.chainA.GetSimApp().ICAControllerKeeper.UpdateParams(suite.chainA.GetContext(), tc.msg)
-			if tc.expErr == nil {
+			if tc.expPass {
 				suite.Require().NoError(err)
 				p := suite.chainA.GetSimApp().ICAControllerKeeper.GetParams(suite.chainA.GetContext())
 				suite.Require().Equal(tc.msg.Params, p)
 			} else {
-				suite.Require().ErrorIs(err, tc.expErr)
+				suite.Require().Error(err)
 			}
 		})
 	}
